@@ -17,6 +17,7 @@ import time
 from starlette.responses import Response
 
 from stash_jellyfin_proxy import runtime
+from stash_jellyfin_proxy.mapping.episode_art import season_image_source
 from stash_jellyfin_proxy.mapping.image_policy import scene_poster_format
 from stash_jellyfin_proxy.mapping.scene import is_series_scene
 from stash_jellyfin_proxy.stash.client import fetch_from_stash, stash_query
@@ -204,7 +205,7 @@ async def endpoint_image(request):
     """Serve images for any proxy item id. Menu/tag/filter ids get
     generated PNG icons; scene/performer/studio/group ids proxy to Stash
     with fallback to a text icon or placeholder on any failure."""
-    item_id = request.path_params.get("item_id")
+    item_id = season_image_source(request.path_params.get("item_id"), request.query_params.get("tag"))
     # Backdrop must always be landscape (design §7.4), regardless of per-client
     # poster_format. Skip portrait cropping for Backdrop and Thumb requests.
     # Also detect when the client is rendering a landscape tile and honour
@@ -299,6 +300,17 @@ async def endpoint_image(request):
     if item_id == "tags-all":
         img_data, content_type = generate_filter_icon("All Tags")
         return Response(content=img_data, media_type=content_type, headers=_ICON_CACHE_HEADERS)
+
+    if item_id.startswith("fseason-"):
+        # Folder-as-Series season (issue #29) — reuse the studio/tag image.
+        from stash_jellyfin_proxy.endpoints.folder_series import parse_fseason
+        parsed = parse_fseason(item_id)
+        if parsed:
+            item_id = parsed[0]
+
+    if item_id.startswith("plseason-"):
+        # Playlist-as-Series season (issue #29) — same card as the playlist.
+        item_id = "playlist-" + item_id[len("plseason-"):]
 
     if item_id.startswith("playlist-"):
         # Playlist card: pick a random scene from the playlist, dim it,
@@ -427,10 +439,10 @@ async def endpoint_image(request):
 
     logger.debug(f"Proxying image for {item_id} from {stash_img_url}")
 
+    # One key per rendering below: fitted to 16:9, made portrait, or untouched.
+    # An untouched Primary must not share a key with the fitted Backdrop.
     if is_landscape_type:
         format_key = "landscape"
-    elif item_id.startswith("scene-"):
-        format_key = "landscape" if not needs_portrait_resize else scene_poster_format(request)
     else:
         format_key = "portrait" if needs_portrait_resize else "original"
     cache_key = (item_id, format_key)

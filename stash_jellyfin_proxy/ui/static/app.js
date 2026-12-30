@@ -743,7 +743,7 @@ async function renderProfileList() {
             ${p.isDefault
               ? escapeHtml(t("— default —"))
               : escapeHtml(t("match: {v}", { v: p.userAgentMatch || t("(empty)") }))}
-            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)}
+            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)} · playlists: ${escapeHtml(p.playlistMode || "native")}${p.foldersAsSeries ? " · folders as series" : ""}${p.castStudio ? " · studio in cast" : ""}${p.castTags ? " · tags in cast" : ""}
           </div>
         </div>
         <div class="profile-actions">
@@ -779,6 +779,13 @@ function openProfileEditor(name) {
   const poster = existing ? existing.posterFormat : "landscape";
   qsa('input[name=profile-poster]').forEach((r) => r.checked = r.value === poster);
 
+  const plMode = existing ? (existing.playlistMode || "native") : "native";
+  qsa('input[name=profile-playlist]').forEach((r) => r.checked = r.value === plMode);
+  qs("#profile-editor-folders-series").checked = !!(existing && existing.foldersAsSeries);
+  qs("#profile-editor-cast-studio").checked = !!(existing && existing.castStudio);
+  qs("#profile-editor-cast-tags").checked = !!(existing && existing.castTags);
+  qs("#profile-editor-episode-art").checked = !!(existing && existing.episodeOwnArtwork);
+
   modal.classList.add("open");
 }
 
@@ -792,6 +799,7 @@ async function saveProfileEditor() {
   const ua = qs("#profile-editor-ua").value.trim();
   const perfRadio = qs('input[name=profile-perf]:checked');
   const posterRadio = qs('input[name=profile-poster]:checked');
+  const playlistRadio = qs('input[name=profile-playlist]:checked');
   if (!name || !/^[a-z0-9_]+$/.test(name)) {
     toast(t("Profile name must be lowercase letters/digits/underscore"), "error");
     return;
@@ -802,6 +810,11 @@ async function saveProfileEditor() {
       userAgentMatch: ua,
       performerType: perfRadio ? perfRadio.value : "BoxSet",
       posterFormat: posterRadio ? posterRadio.value : "landscape",
+      playlistMode: playlistRadio ? playlistRadio.value : "native",
+      foldersAsSeries: qs("#profile-editor-folders-series").checked,
+      castStudio: qs("#profile-editor-cast-studio").checked,
+      castTags: qs("#profile-editor-cast-tags").checked,
+      episodeOwnArtwork: qs("#profile-editor-episode-art").checked,
     });
     toast(t("Profile {name} saved.", { name: name }), "success");
     closeProfileEditor();
@@ -852,6 +865,17 @@ window.init_search = async function () {
 };
 window.show_search = async function () {
   try { await loadConfig(); bindFormFromConfig(pageRoot("search")); } catch {}
+};
+
+/* ============================================================ */
+/* Watch State tab                                              */
+/* ============================================================ */
+window.init_watchstate = async function () {
+  try { await loadConfig(); } catch {}
+  bindFormFromConfig(pageRoot("watchstate"));
+};
+window.show_watchstate = async function () {
+  try { await loadConfig(); bindFormFromConfig(pageRoot("watchstate")); } catch {}
 };
 
 /* ============================================================ */

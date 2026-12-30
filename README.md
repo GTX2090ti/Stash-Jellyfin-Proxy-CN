@@ -1,12 +1,12 @@
 # Stash-Jellyfin Proxy（CN 分支）
 
- · 基于上游 [feldorn/Stash-Jellyfin-Proxy](https://github.com/feldorn/Stash-Jellyfin-Proxy) v7.3.10 · MIT
+ · 基于上游 [feldorn/Stash-Jellyfin-Proxy](https://github.com/feldorn/Stash-Jellyfin-Proxy) v7.9.2 · MIT
 
 一个 Python 代理服务器，通过模拟 Jellyfin 的 HTTP API，让兼容 Jellyfin 的媒体播放器（Infuse / Swiftfin / SenPlayer 等）直接浏览并播放 [Stash](https://stashapp.cc/) 媒体库。
 
 > 英文说明见 [README.en.md](README.en.md)。完整更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 
-## CN 分支新增（相对上游 v7.3.10）
+## CN 分支新增（相对上游 v7.9.2）
 
 | 功能 | 说明 | 详细文档 |
 |---|---|---|
@@ -41,7 +41,7 @@ docker run -d \
   -p 8096:8096 -p 8097:8097 \
   -v /path/to/config:/config \
   -e PUID=1000 -e PGID=1000 -e TZ=Asia/Shanghai \
-  ghcr.io/gtx2090ti/stash-jellyfin-proxy-cn:7.3.10
+  ghcr.io/gtx2090ti/stash-jellyfin-proxy-cn:7.9.2-CN.17
 ```
 
 **独立运行**（Python 3.10+）：

@@ -369,6 +369,12 @@ async def endpoint_persons(request):
             performer_fields(p, f"performer-{p['id']}", item_type)
             for p in performers
         ]
+        if filter_favorites:
+            # Upstream marked every row of a favourites listing as favourite
+            # regardless of the flag Stash returned; keep that guarantee now
+            # that the shared constructor reads `favorite` off the performer.
+            for _item in items:
+                _item["UserData"]["IsFavorite"] = True
         return JSONResponse({"Items": items, "TotalRecordCount": total_count, "StartIndex": start_index})
     except Exception as e:
         logger.error(f"Error getting persons: {e}")

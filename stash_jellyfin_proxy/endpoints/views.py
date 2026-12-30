@@ -311,7 +311,11 @@ async def _warm_genre_snapshot() -> None:
     await genre_allowed_names()
 
 
-_NEXTUP_CACHE = {"expires": 0.0, "payload": None}
+# "cast" = the (cast_studio, cast_tags, episode_own_artwork) switches the
+# payload was built with, plus SERIES_NUMBER_BY_DATE: items carry
+# per-profile people and series ids and depend on the numbering, so a payload built for one
+# client must not be served to a client with different switches.
+_NEXTUP_CACHE = {"expires": 0.0, "payload": None, "cast": (False, False, False, False)}
 _NEXTUP_TTL_SECONDS = 60.0
 
 
@@ -334,8 +338,21 @@ async def endpoint_shows_nextup(request):
     await _warm_genre_snapshot()
     limit = int(request.query_params.get("limit") or request.query_params.get("Limit") or 20)
 
+    # Playlist/Studio-as-Series (issue #29): no NextUp semantics for these.
+    if (request.query_params.get("SeriesId") or request.query_params.get("seriesId") or "").startswith(("playlist-", "studio-")):
+        return JSONResponse({"Items": [], "TotalRecordCount": 0})
+
+    # Checked before the cache so toggling it off takes effect at once.
+    if not runtime.WATCH_STATE_READ_NEXTUP:
+        return JSONResponse({"Items": [], "TotalRecordCount": 0})
+
+    from stash_jellyfin_proxy.players.matcher import current_profile
+    profile = current_profile()
+    cast = (profile.cast_studio, profile.cast_tags, profile.episode_own_artwork,
+            runtime.SERIES_NUMBER_BY_DATE)
     now = _time.monotonic()
-    if _NEXTUP_CACHE["payload"] is not None and _NEXTUP_CACHE["expires"] > now:
+    if (_NEXTUP_CACHE["payload"] is not None and _NEXTUP_CACHE["expires"] > now
+            and _NEXTUP_CACHE.get("cast", (False, False, False, False)) == cast):
         cached = _NEXTUP_CACHE["payload"]
         return JSONResponse({"Items": cached[:limit], "TotalRecordCount": min(len(cached), limit)})
 
@@ -347,13 +364,14 @@ async def endpoint_shows_nextup(request):
 
     _NEXTUP_CACHE["payload"] = items
     _NEXTUP_CACHE["expires"] = now + _NEXTUP_TTL_SECONDS
+    _NEXTUP_CACHE["cast"] = cast
     return JSONResponse({"Items": items, "TotalRecordCount": len(items)})
 
 
 async def _compute_nextup(limit: int) -> list:
     """Find each SERIES studio's next episode after its last-played scene."""
     from stash_jellyfin_proxy.stash.tags import get_or_create_tag
-    from stash_jellyfin_proxy.util.series import parse_episode
+    from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers
 
     if not runtime.SERIES_TAG:
         return []
@@ -376,7 +394,7 @@ async def _compute_nextup(limit: int) -> list:
     # the old serial loop cost N round-trips before the first candidate
     # was computed. per_page:-1 makes each query potentially heavy, hence
     # the semaphore cap.
-    _SCENES_Q = """query SeriesScenes($sid: [ID!]) {
+    _SCENES_Q = """query SeriesScenes($sid: [ID!]) {{
         findScenes(
             scene_filter: {{studios: {{value: $sid, modifier: INCLUDES}}}},
             filter: {{per_page: -1}}
@@ -404,12 +422,12 @@ async def _compute_nextup(limit: int) -> list:
     for studio, scenes in fetched:
         if not scenes:
             continue
+        studio_id = studio.get("id")
 
         # Sort scenes into (season, episode, created_at) order so we can
         # find the logical successor.
         def _key(s):
-            parsed = parse_episode(s.get("title") or "")
-            se = parsed if parsed else (0, 0)
+            se = episode_numbers(s, studio_id)
             return (se[0], se[1], s.get("created_at") or "", s.get("id"))
 
         scenes_ordered = sorted(scenes, key=_key)
@@ -454,6 +472,16 @@ async def endpoint_shows_seasons(request):
     ParentIndexNumber (from title regex patterns). Scenes whose titles
     don't parse land in Season 0 ("Specials")."""
     series_id = request.path_params.get("series_id", "")
+    from stash_jellyfin_proxy.endpoints import folder_series as _fs
+    if _fs.is_folder_id(series_id):
+        return JSONResponse(await _fs.folder_series_seasons(series_id))
+    if series_id.startswith("playlist-"):
+        from stash_jellyfin_proxy.endpoints.playlists import (
+            _strip_playlist_prefix, playlist_series_seasons,
+        )
+        tag_id = _strip_playlist_prefix(series_id)
+        return JSONResponse(await playlist_series_seasons(tag_id) if tag_id
+                            else {"Items": [], "TotalRecordCount": 0})
     if not series_id.startswith("series-"):
         return JSONResponse({"Items": [], "TotalRecordCount": 0})
     studio_id = series_id.replace("series-", "")
@@ -463,7 +491,7 @@ async def endpoint_shows_seasons(request):
         findScenes(
             scene_filter: {studios: {value: $sid, modifier: INCLUDES}},
             filter: {per_page: -1, sort: "date", direction: ASC}
-        ) { scenes { id title } }
+        ) { scenes { id title date } }
     }"""
     res = await stash_query(q, {"one": studio_id, "sid": [studio_id]})
     studio = res.get("data", {}).get("findStudio") or {}
@@ -471,19 +499,21 @@ async def endpoint_shows_seasons(request):
     series_image = studio.get("image_path")
     scenes = res.get("data", {}).get("findScenes", {}).get("scenes", [])
 
-    from stash_jellyfin_proxy.util.series import parse_episode
+    from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, season_label
+    from stash_jellyfin_proxy.mapping.episode_art import with_season_art
     seasons_seen: Dict[int, int] = {}
+    newest: Dict[int, str] = {}  # scenes come in date order, last one wins
     for scene in scenes:
-        parsed = parse_episode(scene.get("title") or "")
-        season_num = parsed[0] if parsed else 0
+        season_num = episode_numbers(scene, studio_id)[0]
         seasons_seen[season_num] = seasons_seen.get(season_num, 0) + 1
+        newest[season_num] = scene.get("id")
 
     items = []
     for season_num in sorted(seasons_seen.keys()):
         season_id = f"season-{studio_id}-{season_num}"
-        season_label = f"Season {season_num}" if season_num else "Specials"
-        items.append({
-            "Name": season_label,
+        label = season_label(studio_id, season_num)
+        items.append(with_season_art({
+            "Name": label,
             "SortName": f"{season_num:04d}",
             "Id": season_id,
             "ServerId": runtime.SERVER_ID,
@@ -503,7 +533,7 @@ async def endpoint_shows_seasons(request):
                 "IsFavorite": False, "Played": False,
                 "Key": season_id,
             },
-        })
+        }, newest[season_num]))
     return JSONResponse({"Items": items, "TotalRecordCount": len(items)})
 
 
@@ -530,6 +560,27 @@ async def endpoint_shows_episodes(request):
     series_id = ""
     studio_id = ""
     want_season: Optional[int] = None
+
+    from stash_jellyfin_proxy.endpoints import folder_series as _fs
+    if _fs.is_folder_id(path_id) or path_id.startswith(_fs.FSEASON_PREFIX):
+        if path_id.startswith(_fs.FSEASON_PREFIX):
+            parsed = _fs.parse_fseason(path_id)
+            if not parsed:
+                return JSONResponse({"Items": [], "TotalRecordCount": 0})
+            folder_id, want = parsed[0], path_id
+        else:
+            folder_id = path_id
+            want = request.query_params.get("SeasonId") or request.query_params.get("seasonId")
+        return JSONResponse(await _fs.folder_series_episodes(folder_id, want))
+
+    if path_id.startswith(("playlist-", "plseason-")):
+        from stash_jellyfin_proxy.endpoints.playlists import (
+            _strip_playlist_prefix, plseason_tag_id, playlist_series_episodes,
+        )
+        tag_id = (plseason_tag_id(path_id) if path_id.startswith("plseason-")
+                  else _strip_playlist_prefix(path_id))
+        return JSONResponse(await playlist_series_episodes(tag_id) if tag_id
+                            else {"Items": [], "TotalRecordCount": 0})
 
     if path_id.startswith("series-"):
         series_id = path_id
@@ -565,17 +616,44 @@ async def endpoint_shows_episodes(request):
     res = await stash_query(q, {"sid": [studio_id]})
     scenes = res.get("data", {}).get("findScenes", {}).get("scenes", [])
 
-    from stash_jellyfin_proxy.util.series import parse_episode
+    from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, in_episode_order
     items = []
-    for scene in scenes:
+    for scene in in_episode_order(scenes, studio_id):
         if want_season is not None:
-            parsed = parse_episode(scene.get("title") or "")
-            s_num = parsed[0] if parsed else 0
-            if s_num != want_season:
+            if episode_numbers(scene, studio_id)[0] != want_season:
                 continue
         parent_id_for_item = season_id if want_season is not None else series_id
         items.append(format_jellyfin_item(scene, parent_id=parent_id_for_item))
     return JSONResponse({"Items": items, "TotalRecordCount": len(items)})
+
+
+# Built-in libraries whose "Recently Added" row LATEST_GROUPS can name.
+_LATEST_LIBRARY_NAMES = {
+    "root-scenes": "Scenes",
+    "root-studios": "Studios",
+    "root-performers": "Performers",
+    "root-groups": "Groups",
+    "root-tags": "Tags",
+    "root-series": "Series",
+}
+
+
+def is_in_latest_groups(parent_id) -> bool:
+    """True when LATEST_GROUPS is empty (every library) or names this
+    library: a built-in one by its name (Scenes, Studios, Performers,
+    Groups, Tags, Series) or a TAG_GROUPS entry. Matching ignores case."""
+    if not runtime.LATEST_GROUPS:
+        return True
+    wanted = {g.strip().lower() for g in runtime.LATEST_GROUPS}
+    name = _LATEST_LIBRARY_NAMES.get(parent_id or "")
+    if name:
+        return name.lower() in wanted
+    if parent_id and parent_id.startswith("tag-"):
+        tag_slug = parent_id[4:]
+        for t in runtime.TAG_GROUPS:
+            if t.lower().replace(' ', '-') == tag_slug:
+                return t.lower() in wanted
+    return False
 
 
 async def endpoint_latest_items(request):
@@ -587,18 +665,6 @@ async def endpoint_latest_items(request):
     logger.debug(f"Latest items request - ParentId: {parent_id}, Limit: {limit}")
 
     items = []
-
-    def is_in_latest_groups(parent_id):
-        if not runtime.LATEST_GROUPS:
-            return True
-        if parent_id == "root-scenes":
-            return "Scenes" in runtime.LATEST_GROUPS
-        if parent_id and parent_id.startswith("tag-"):
-            tag_slug = parent_id[4:]
-            for t in runtime.TAG_GROUPS:
-                if t.lower().replace(' ', '-') == tag_slug:
-                    return t in runtime.LATEST_GROUPS
-        return not runtime.LATEST_GROUPS
 
     if not is_in_latest_groups(parent_id):
         logger.debug(f"Skipping latest for {parent_id} (not in LATEST_GROUPS)")
@@ -740,7 +806,94 @@ async def endpoint_latest_items(request):
             }
             items.append(item)
 
-    # root-tags has no meaningful "latest"
+    elif parent_id == "root-tags":
+        # Newest tags that have scenes, as tag folders (same Id shape as
+        # the Tags > All Tags listing, so a tap opens the tag's scenes).
+        # Like All Tags, hide the playlist parent and its children: a new
+        # playlist is a new tag and would otherwise top this row.
+        playlist_parent_id = (
+            await get_or_create_tag(runtime.PLAYLIST_PARENT_TAG)
+            if runtime.PLAYLIST_PARENT_TAG else None
+        )
+        if playlist_parent_id:
+            q = """query FindTags($page: Int!, $per_page: Int!, $hidden: [ID!]) {
+                findTags(
+                    tag_filter: {
+                        scene_count: {value: 0, modifier: GREATER_THAN},
+                        parents: {value: $hidden, modifier: EXCLUDES}
+                    },
+                    filter: {page: $page, per_page: $per_page, sort: "created_at", direction: DESC}
+                ) {
+                    tags { id name scene_count image_path favorite }
+                }
+            }"""
+            # +1: the parent itself passes the EXCLUDES filter and is
+            # dropped below.
+            qvars = {"page": 1, "per_page": limit + 1, "hidden": [playlist_parent_id]}
+        else:
+            q = """query FindTags($page: Int!, $per_page: Int!) {
+                findTags(
+                    tag_filter: {scene_count: {value: 0, modifier: GREATER_THAN}},
+                    filter: {page: $page, per_page: $per_page, sort: "created_at", direction: DESC}
+                ) {
+                    tags { id name scene_count image_path favorite }
+                }
+            }"""
+            qvars = {"page": 1, "per_page": limit}
+        res = await stash_query(q, qvars)
+        tags = [
+            t for t in res.get("data", {}).get("findTags", {}).get("tags", [])
+            if not (playlist_parent_id and t.get("id") == playlist_parent_id)
+        ][:limit]
+        for t in tags:
+            items.append({
+                "Name": t["name"],
+                "Id": f"tagitem-{t['id']}",
+                "ServerId": runtime.SERVER_ID,
+                "Type": "BoxSet",
+                "IsFolder": True,
+                "CollectionType": "movies",
+                "ChildCount": t.get("scene_count", 0),
+                "ImageTags": {"Primary": "img"},
+                "ImageBlurHashes": {"Primary": {"img": "000000"}},
+                "PrimaryImageAspectRatio": 0.6667,
+                "BackdropImageTags": [],
+                "UserData": {
+                    "PlaybackPositionTicks": 0, "PlayCount": 0,
+                    "IsFavorite": bool(t.get("favorite")), "Played": False,
+                    "Key": f"tagitem-{t['id']}",
+                },
+            })
+
+    elif parent_id == "root-series":
+        # Newest episodes: scenes whose studio, or its parent studio,
+        # carries SERIES_TAG. depth: 1 (not -1) because _SCENE_FIELDS only
+        # fetches studio + parent_studio, so is_series_scene can't see a
+        # deeper ancestor; going deeper would put Movie-typed scenes in
+        # this Episode row (audit §3.5 consistency rule).
+        series_tag_id = await get_or_create_tag(runtime.SERIES_TAG) if runtime.SERIES_TAG else None
+        studio_ids = []
+        if series_tag_id:
+            sres = await stash_query(
+                """query SeriesStudioIds($tid: [ID!]) {
+                    findStudios(studio_filter: {tags: {value: $tid, modifier: INCLUDES}}, filter: {per_page: -1}) {
+                        studios { id }
+                    }
+                }""",
+                {"tid": [series_tag_id]},
+            )
+            studio_ids = [st["id"] for st in
+                          ((sres or {}).get("data") or {}).get("findStudios", {}).get("studios", []) or []]
+        if studio_ids:
+            q = f"""query LatestEpisodes($sids: [ID!], $page: Int!, $per_page: Int!) {{
+                findScenes(
+                    scene_filter: {{studios: {{value: $sids, modifier: INCLUDES, depth: 1}}}},
+                    filter: {{page: $page, per_page: $per_page, sort: "created_at", direction: DESC}}
+                ) {{ scenes {{ {_SCENE_FIELDS} }} }}
+            }}"""
+            res = await stash_query(q, {"sids": studio_ids, "page": 1, "per_page": limit})
+            for s in res.get("data", {}).get("findScenes", {}).get("scenes", []):
+                items.append(format_jellyfin_item(s, parent_id=parent_id))
 
     logger.debug(f"Returning {len(items)} latest items for {parent_id}")
     return JSONResponse(items)
@@ -753,6 +906,8 @@ async def endpoint_user_items_resume(request):
     resume position. Stash keeps resume_time set even after completion,
     so filter out ≥90%-watched scenes so the Continue Watching row
     doesn't fill with already-finished videos."""
+    if not runtime.WATCH_STATE_READ_RESUME:
+        return JSONResponse({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})
     await _warm_genre_snapshot()
     RESUME_COMPLETE_THRESHOLD = 0.90
     try:
@@ -795,6 +950,7 @@ async def endpoint_user_items_resume(request):
 
 # --- Scrobble receiver ---
 
+
 # Stash's `sceneSaveActivity(playDuration: Float)` ADDS the provided value
 # to the scene's play_duration (it's not a replace). Issue #26: the proxy
 # was never sending playDuration, so play_count and last_played_at updated
@@ -823,6 +979,34 @@ def _consume_watched_delta(item_id: str) -> float:
     return delta
 
 
+_SAVE_ACTIVITY = """mutation SceneSaveActivity($id: ID!, $resume_time: Float, $playDuration: Float) {
+    sceneSaveActivity(id: $id, resume_time: $resume_time, playDuration: $playDuration)
+}"""
+_ADD_PLAY = """mutation SceneAddPlay($id: ID!) { sceneAddPlay(id: $id) { count } }"""
+
+
+async def _save_activity(numeric_id: str, resume_time: Optional[float], play_duration: float) -> bool:
+    """`sceneSaveActivity`, filtered by the watch-state write toggles:
+    resume_time only with WATCH_STATE_WRITE_RESUME, playDuration only with
+    WATCH_STATE_WRITE_PLAYS (Stash ignores null arguments). Sends nothing
+    when neither is left. Returns True if a mutation was sent."""
+    resume = resume_time if runtime.WATCH_STATE_WRITE_RESUME else None
+    duration = play_duration if runtime.WATCH_STATE_WRITE_PLAYS else None
+    if resume is None and duration is None:
+        return False
+    await stash_query(_SAVE_ACTIVITY, {"id": numeric_id, "resume_time": resume, "playDuration": duration})
+    return True
+
+
+async def _record_play(numeric_id: str) -> bool:
+    """`sceneAddPlay` unless WATCH_STATE_WRITE_PLAYS is off. Returns True
+    if a play was recorded."""
+    if not runtime.WATCH_STATE_WRITE_PLAYS:
+        return False
+    await stash_query(_ADD_PLAY, {"id": numeric_id})
+    return True
+
+
 async def endpoint_sessions(request):
     """`POST /Sessions/Playing[/Progress|/Stopped]` — scrobble receiver.
     Writes resume_time and accumulates playDuration on Progress; on
@@ -837,22 +1021,24 @@ async def endpoint_sessions(request):
         body = {}
 
     item_id = body.get("ItemId", "")
+    # Issue #29: record the client-built queue so we can see what each
+    # player reports (Jellyfin clients own the queue; the server only echoes it).
+    if "/Progress" not in path:
+        logger.debug(
+            f"Session report {path} item={item_id} "
+            f"PlaylistItemId={body.get('PlaylistItemId')!r} "
+            f"PlaylistIndex={body.get('PlaylistIndex')!r} "
+            f"PlaylistLength={body.get('PlaylistLength')!r} "
+            f"NowPlayingQueue={[q.get('Id') for q in body.get('NowPlayingQueue') or [] if isinstance(q, dict)]} "
+            f"keys={sorted(body.keys())}"
+        )
     position_ticks = body.get("PositionTicks", 0)
     position_seconds = position_ticks / 10000000.0 if position_ticks else 0
-    _SAVE_ACTIVITY = """mutation SceneSaveActivity($id: ID!, $resume_time: Float, $playDuration: Float) {
-        sceneSaveActivity(id: $id, resume_time: $resume_time, playDuration: $playDuration)
-    }"""
-    _ADD_PLAY = """mutation SceneAddPlay($id: ID!) { sceneAddPlay(id: $id) { count } }"""
-
     if "/Progress" in path and item_id.startswith("scene-"):
         numeric_id = item_id.replace("scene-", "")
         watched_delta = _consume_watched_delta(item_id)
         try:
-            await stash_query(_SAVE_ACTIVITY, {
-                "id": numeric_id,
-                "resume_time": position_seconds,
-                "playDuration": watched_delta,
-            })
+            await _save_activity(numeric_id, position_seconds, watched_delta)
         except Exception as e:
             logger.debug(f"Error saving resume position for {item_id}: {e}")
 
@@ -862,52 +1048,53 @@ async def endpoint_sessions(request):
             # Capture the final delta BEFORE mark_stream_stopped removes the
             # tracking entry further down.
             watched_delta = _consume_watched_delta(item_id)
-            try:
-                duration_ticks = body.get("RunTimeTicks") or body.get("NowPlayingItem", {}).get("RunTimeTicks", 0)
-                duration_seconds = duration_ticks / 10000000.0 if duration_ticks else 0
+            writes_enabled = runtime.WATCH_STATE_WRITE_RESUME or runtime.WATCH_STATE_WRITE_PLAYS
+            if not writes_enabled:
+                logger.debug(f"Watch-state writes disabled; not updating Stash for {item_id}")
+            else:
+                try:
+                    duration_ticks = body.get("RunTimeTicks") or body.get("NowPlayingItem", {}).get("RunTimeTicks", 0)
+                    duration_seconds = duration_ticks / 10000000.0 if duration_ticks else 0
 
-                if duration_seconds <= 0:
-                    try:
-                        dq = """query FindScene($id: ID!) { findScene(id: $id) { files { duration } } }"""
-                        dres = await stash_query(dq, {"id": numeric_id})
-                        dfiles = dres.get("data", {}).get("findScene", {}).get("files", [])
-                        duration_seconds = float(dfiles[0].get("duration") or 0) if dfiles else 0
-                        logger.debug(f"Looked up duration from Stash for {item_id}: {duration_seconds:.0f}s")
-                    except Exception:
-                        pass
+                    if duration_seconds <= 0:
+                        try:
+                            dq = """query FindScene($id: ID!) { findScene(id: $id) { files { duration } } }"""
+                            dres = await stash_query(dq, {"id": numeric_id})
+                            dfiles = dres.get("data", {}).get("findScene", {}).get("files", [])
+                            duration_seconds = float(dfiles[0].get("duration") or 0) if dfiles else 0
+                            logger.debug(f"Looked up duration from Stash for {item_id}: {duration_seconds:.0f}s")
+                        except Exception:
+                            pass
 
-                played_percentage = (position_seconds / duration_seconds * 100) if duration_seconds > 0 else 0
-                # Issue #25 part 2: a session that stopped past the "brief tap"
-                # threshold is a real play and must be recorded in Stash's
-                # play_history — otherwise the scene never bumps to the top of
-                # sort-by-last-played and Play Count/History stay empty when
-                # the user only watched part of a scene. 30s eats accidental
-                # clicks / stray seeks; anything longer counts.
-                MIN_PLAY_SECONDS = 30
-                watched_meaningfully = position_seconds >= MIN_PLAY_SECONDS
+                    played_percentage = (position_seconds / duration_seconds * 100) if duration_seconds > 0 else 0
+                    # Issue #25 part 2: a session that stopped past the "brief tap"
+                    # threshold is a real play and must be recorded in Stash's
+                    # play_history — otherwise the scene never bumps to the top of
+                    # sort-by-last-played and Play Count/History stay empty when
+                    # the user only watched part of a scene. 30s eats accidental
+                    # clicks / stray seeks; anything longer counts.
+                    MIN_PLAY_SECONDS = 30
+                    watched_meaningfully = position_seconds >= MIN_PLAY_SECONDS
 
-                if played_percentage > 90:
-                    await stash_query(_ADD_PLAY, {"id": numeric_id})
-                    await stash_query(_SAVE_ACTIVITY, {
-                        "id": numeric_id,
-                        "resume_time": 0,
-                        "playDuration": watched_delta,
-                    })
-                    logger.info(f"▶ Auto-marked played: {item_id} ({played_percentage:.0f}% watched, +{watched_delta:.0f}s duration)")
-                else:
-                    if watched_meaningfully:
-                        await stash_query(_ADD_PLAY, {"id": numeric_id})
-                    await stash_query(_SAVE_ACTIVITY, {
-                        "id": numeric_id,
-                        "resume_time": position_seconds,
-                        "playDuration": watched_delta,
-                    })
-                    if watched_meaningfully:
-                        logger.info(f"⏸ Saved resume + recorded play: {item_id} at {position_seconds:.0f}s ({played_percentage:.0f}%, +{watched_delta:.0f}s duration)")
+                    if played_percentage > 90:
+                        played = await _record_play(numeric_id)
+                        await _save_activity(numeric_id, 0, watched_delta)
+                        if played:
+                            logger.info(f"▶ Auto-marked played: {item_id} ({played_percentage:.0f}% watched, +{watched_delta:.0f}s duration)")
+                        else:
+                            logger.info(f"▶ Reset resume position: {item_id} ({played_percentage:.0f}% watched; play history writes disabled)")
                     else:
-                        logger.info(f"⏸ Saved resume position: {item_id} at {position_seconds:.0f}s ({played_percentage:.0f}%, +{watched_delta:.0f}s duration)")
-            except Exception as e:
-                logger.error(f"Error updating play status for {item_id}: {e}")
+                        played = await _record_play(numeric_id) if watched_meaningfully else False
+                        saved_resume = runtime.WATCH_STATE_WRITE_RESUME
+                        await _save_activity(numeric_id, position_seconds, watched_delta)
+                        if played and saved_resume:
+                            logger.info(f"⏸ Saved resume + recorded play: {item_id} at {position_seconds:.0f}s ({played_percentage:.0f}%, +{watched_delta:.0f}s duration)")
+                        elif played:
+                            logger.info(f"⏸ Recorded play: {item_id} at {position_seconds:.0f}s ({played_percentage:.0f}%, +{watched_delta:.0f}s duration; resume writes disabled)")
+                        elif saved_resume:
+                            logger.info(f"⏸ Saved resume position: {item_id} at {position_seconds:.0f}s ({played_percentage:.0f}%, +{watched_delta:.0f}s duration)")
+                except Exception as e:
+                    logger.error(f"Error updating play status for {item_id}: {e}")
 
         if item_id in _streams._active_streams:
             title = _streams._active_streams[item_id]["title"]

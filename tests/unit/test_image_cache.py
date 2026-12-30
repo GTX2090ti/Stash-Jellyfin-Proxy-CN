@@ -86,7 +86,10 @@ def test_default_image_tag_is_the_historical_constant():
 
 def test_clear_cache_rotates_image_tag(monkeypatch):
     """POST /api/cache/clear must change IMAGE_TAG so clients re-fetch."""
-    runtime.IMAGE_TAG = "img"
+    # monkeypatch (not a bare assignment) so the rotation this test triggers
+    # is undone afterwards — IMAGE_TAG is process-global and later tests
+    # assert on the historical "img" default.
+    monkeypatch.setattr(runtime, "IMAGE_TAG", "img")
     runtime.IMAGE_CACHE.clear()
     runtime.IMAGE_CACHE[("scene-1", "portrait")] = (time.monotonic() + 60, b"x", "image/png")
 

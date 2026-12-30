@@ -25,6 +25,7 @@ here shows up in both places at once.
 from typing import Any, Dict, List, Optional
 
 from stash_jellyfin_proxy import runtime
+from stash_jellyfin_proxy.util.dates import premiere_timestamp
 
 # Fields the performer packet query must select. Kept as a constant so the
 # list query and the detail query cannot ask for different shapes.
@@ -227,17 +228,19 @@ def performer_fields(performer: Dict[str, Any], item_id: str,
             pass
 
     # Birthday doubles as PremiereDate / ProductionYear so clients that
-    # only understand item vocabulary still show the year.
+    # only understand item vocabulary still show the year. Stash may store
+    # only YYYY or YYYY-MM, so the timestamp goes through premiere_timestamp
+    # (clients reject an item over a malformed date).
     bd = performer.get("birthdate")
     if bd:
         try:
-            item["PremiereDate"] = f"{bd}T00:00:00.0000000Z"
+            item["PremiereDate"] = premiere_timestamp(bd)
             item["ProductionYear"] = int(bd[:4])
         except (ValueError, TypeError):
             pass
     if performer.get("death_date"):
         try:
-            item["EndDate"] = f"{performer['death_date']}T00:00:00.0000000Z"
+            item["EndDate"] = premiere_timestamp(performer["death_date"])
         except (ValueError, TypeError):
             pass
 

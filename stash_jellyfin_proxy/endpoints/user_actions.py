@@ -3,6 +3,8 @@
 Favorites delegate to different Stash fields per entity type:
  - Scenes + Groups: tag toggle with FAVORITE_TAG
  - Performers + Studios: native `favorite` boolean via the update mutation
+ - Series (SERIES-tagged studios): the studio's native `favorite` flag
+ - Tags (tagitem-<id>): the tag's native `favorite` flag
 
 Played/unplayed use sceneAddPlay / sceneDeletePlay and resume-time reset.
 """
@@ -141,6 +143,16 @@ async def _toggle_studio_favorite(item_id: str, add: bool) -> bool:
     return True
 
 
+async def _toggle_tag_favorite(item_id: str, add: bool) -> bool:
+    tid = item_id.replace("tagitem-", "")
+    await stash_query(
+        """mutation TagUpdate($input: TagUpdateInput!) { tagUpdate(input: $input) { id favorite } }""",
+        {"input": {"id": tid, "favorite": add}},
+    )
+    logger.info(f"{'★ Favorited' if add else '☆ Unfavorited'} tag: {item_id}")
+    return True
+
+
 def _favorite_response(item_id: str, is_favorite: bool) -> JSONResponse:
     return JSONResponse({
         "IsFavorite": is_favorite,
@@ -174,6 +186,11 @@ async def endpoint_user_item_favorite(request):
             succeeded = await _toggle_performer_favorite(item_id, add=True)
         elif item_id.startswith("studio-"):
             succeeded = await _toggle_studio_favorite(item_id, add=True)
+        elif item_id.startswith("series-"):
+            succeeded = await _toggle_studio_favorite(
+                "studio-" + item_id.replace("series-", ""), add=True)
+        elif item_id.startswith("tagitem-"):
+            succeeded = await _toggle_tag_favorite(item_id, add=True)
     except Exception as e:
         logger.error(f"Error favoriting {item_id}: {e}")
         succeeded = False
@@ -201,6 +218,11 @@ async def endpoint_user_item_unfavorite(request):
             succeeded = await _toggle_performer_favorite(item_id, add=False)
         elif item_id.startswith("studio-"):
             succeeded = await _toggle_studio_favorite(item_id, add=False)
+        elif item_id.startswith("series-"):
+            succeeded = await _toggle_studio_favorite(
+                "studio-" + item_id.replace("series-", ""), add=False)
+        elif item_id.startswith("tagitem-"):
+            succeeded = await _toggle_tag_favorite(item_id, add=False)
     except Exception as e:
         logger.error(f"Error unfavoriting {item_id}: {e}")
         succeeded = False
@@ -210,9 +232,23 @@ async def endpoint_user_item_unfavorite(request):
 # --- Played / unplayed ---
 
 async def endpoint_user_played_items(request):
-    """Mark a scene as played (increments sceneAddPlay in Stash)."""
+    """Mark a scene as played (increments sceneAddPlay in Stash).
+    Gated by WATCH_STATE_WRITE_MANUAL."""
+    return await _mark_played(request, runtime.WATCH_STATE_WRITE_MANUAL)
+
+
+async def endpoint_user_playing_items(request):
+    """Legacy `/Users/{id}/PlayingItems/{id}` playback start/stop report.
+    Records a play like before, but as playback (not a manual mark) it is
+    gated by WATCH_STATE_WRITE_PLAYS."""
+    return await _mark_played(request, runtime.WATCH_STATE_WRITE_PLAYS)
+
+
+async def _mark_played(request, write_allowed: bool):
     item_id = request.path_params.get("item_id", "")
-    if item_id.startswith("scene-"):
+    if item_id.startswith("scene-") and not write_allowed:
+        logger.debug(f"Watch-state writes disabled; not updating Stash for {item_id}")
+    elif item_id.startswith("scene-"):
         numeric_id = item_id.replace("scene-", "")
         try:
             q = """mutation SceneAddPlay($id: ID!) { sceneAddPlay(id: $id) { count } }"""
@@ -224,6 +260,10 @@ async def endpoint_user_played_items(request):
                 logger.warning(f"Failed to mark played {item_id}: {result}")
         except Exception as e:
             logger.error(f"Error marking played {item_id}: {e}")
+    # With WATCH_STATE_READ_PLAYED off, answer the way lists will show the
+    # scene afterwards (unwatched) so the client doesn't flip-flop.
+    if not runtime.WATCH_STATE_READ_PLAYED:
+        return JSONResponse({"PlayCount": 0, "Played": False, "IsFavorite": False, "PlaybackPositionTicks": 0})
     return JSONResponse({"PlayCount": 1, "Played": True, "IsFavorite": False, "PlaybackPositionTicks": 0})
 
 
@@ -231,7 +271,9 @@ async def endpoint_user_unplayed_items(request):
     """Mark a scene as unplayed — clears history and resets resume time.
     sceneDeletePlay removes one play at a time, so loop until empty."""
     item_id = request.path_params.get("item_id", "")
-    if item_id.startswith("scene-"):
+    if item_id.startswith("scene-") and not runtime.WATCH_STATE_WRITE_MANUAL:
+        logger.debug(f"Watch-state manual writes disabled; not updating Stash for {item_id}")
+    elif item_id.startswith("scene-"):
         numeric_id = item_id.replace("scene-", "")
         try:
             dq = """mutation SceneDeletePlay($id: ID!) { sceneDeletePlay(id: $id) { count } }"""

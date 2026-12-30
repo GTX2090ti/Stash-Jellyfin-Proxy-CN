@@ -2,6 +2,46 @@
 
 > `CN.x` 为本分支自研版本号（倒序在上）；CN.3 起应用内版本号带 `CN.x` 后缀。CN.x 之前为上游（feldorn/Stash-Jellyfin-Proxy）的发布记录。
 
+### v7.9.2-CN.17 —— 同步上游 v7.3.10 → v7.9.2 + 安全收口（自研）
+
+**上游同步**：合并 `upstream/main`（`1419a33`，v7.9.2），共 69 个提交、55 个文件。
+基线由 `ef3d017`（v7.3.10）前进到 v7.9.2；应用内版本号改为 `7.9.2-CN.17`
+（`pyproject.toml` 仍保持上游基线版本号）。
+
+带上游新能力（节选）：Roku 播放修复（媒体源下发 `VideoType`，#41）、海报与背景图
+缓存分键（v7.9.1）、剧集/季独立封面 + 按日期编号 + 部分日期补全（v7.9.0）、
+Infuse 收藏轨与 Series Recently Added（v7.8.0）、全库 Recently Added（v7.7.0）、
+厂商/标签作为 Cast & Crew（v7.6.0）、观看状态读写开关（v7.5.0）、播放列表排序
+持久化 + SenPlayer 上一集/下一集（v7.4.0）、请求级 player profile
+（`middleware/profile.py`，ContextVar）。
+
+**冲突处理**（9 个文件，两侧功能都保留）：
+
+- `app.py` / `players/profiles.py` / `mapping/scene.py` / `endpoints/items.py` /
+  `endpoints/search.py` / `tests/unit/test_scene_mapping.py` / `ui/static/app.js`：
+  取并集——CN 的 `studio_type`、多文件版本名、章节、相似推荐、`performer_fields`
+  共享构造器、i18n 文案，加上游的 profile 开关、episode art、series numbering、
+  Cast & Crew、`/Items?Ids=` 非场景 id 兜底。
+- `__init__.py`：版本号 `7.9.2-CN.17`。
+- `README.md`：保留 CN 中文首页（上游英文改动落在 `README.en.md`，本次未覆盖）。
+
+**合并后修复**（由上游新测试暴露，均为真实缺陷）：
+
+1. `endpoints/views.py::_compute_nextup`：并发改造遗留两处 bug——查询模板外层花括号
+   未转义，`.format()` 抛 `KeyError`；`_key()` 引用了未定义的 `studio_id`。
+2. `mapping/performer.py`：生日/忌日改走 `util.dates.premiere_timestamp`，
+   Stash 只存 `YYYY` / `YYYY-MM` 时不再下发畸形时间戳（Infuse 会整条拒收）。
+3. `endpoints/folder_series.py::as_series_shape`：`studio_type` 为 `Studio` /
+   `CollectionFolder` 的客户端（SenPlayer / Yamby）同样改写为 `Series`，
+   否则 `folders_as_series` 失效、失去上一集/下一集队列。
+4. `tests/unit/test_image_cache.py`：`IMAGE_TAG` 轮换用例改用 `monkeypatch`，
+   不再污染后续用例（上游 `test_series_numbering` 断言历史默认值 `img`）。
+
+**安全收口**（上一个提交 `69dd8d6`）：配置面 Basic 鉴权、媒体鉴权开关、代理头信任
+开关、配置原子写、下载文件名编码等。
+
+**验证**：`tests/unit` 661 例全绿（合并前 461）。**未做真机 / NAS 验收**。
+
 ### v7.3.10-CN.16 —— 章节缩略图 + 拖动预览（Trickplay）（自研）
 
 **新增**：把 Stash 已生成的两类预览资产接到客户端的两个可视面上（**无新增配置项、

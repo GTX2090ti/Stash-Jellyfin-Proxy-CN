@@ -214,6 +214,12 @@ async def ui_api_clear_cache(request):
     except Exception:
         pass
     try:
+        from stash_jellyfin_proxy.mapping.series_numbering import invalidate
+        invalidate()
+        cleared.append("series_numbering")
+    except Exception:
+        pass
+    try:
         runtime.SERIES_SCENE_CACHE.clear()
         cleared.append("series_scene_cache")
     except Exception:
@@ -335,8 +341,30 @@ def _profile_dict(p):
         "userAgentMatch": getattr(p, "user_agent_match", ""),
         "performerType": getattr(p, "performer_type", "BoxSet"),
         "posterFormat": getattr(p, "poster_format", "landscape"),
+        "playlistMode": _playlist_mode(p),
+        "foldersAsSeries": bool(getattr(p, "folders_as_series", False)),
+        "castStudio": bool(getattr(p, "cast_studio", False)),
+        "castTags": bool(getattr(p, "cast_tags", False)),
+        "episodeOwnArtwork": bool(getattr(p, "episode_own_artwork", False)),
         "isDefault": p.name == "default",
     }
+
+
+# Web UI "Playlist Display" ↔ the two profile keys.
+#   native → Playlist type (Infuse, jellyfin-web)
+#   folder → BoxSet compat folder (Swiftfin)
+#   series → Series/Season/Episodes so Next/Previous work (SenPlayer, #29)
+_PLAYLIST_MODES = {
+    "native": {"playlist_native": "true", "playlist_as_series": "false"},
+    "folder": {"playlist_native": "false", "playlist_as_series": "false"},
+    "series": {"playlist_native": "false", "playlist_as_series": "true"},
+}
+
+
+def _playlist_mode(p) -> str:
+    if getattr(p, "playlist_as_series", False):
+        return "series"
+    return "native" if getattr(p, "playlist_native", True) else "folder"
 
 
 async def ui_api_players_profiles(request):
@@ -403,7 +431,9 @@ def _rewrite_player_sections(updated_sections):
     for section in names:
         block.append(f"[{section}]\n")
         body = updated_sections[section]
-        for key in ("user_agent_match", "performer_type", "poster_format"):
+        for key in ("user_agent_match", "performer_type", "poster_format",
+                    "playlist_native", "playlist_as_series", "folders_as_series",
+                    "cast_studio", "cast_tags", "episode_own_artwork"):
             if key in body and body[key] != "":
                 block.append(f"{key} = {body[key]}\n")
         block.append("\n")
@@ -454,11 +484,23 @@ async def ui_api_players_save_profile(request):
     # Compose the new section set: existing + this one (overwritten).
     current_sections = runtime.config_sections or {}
     updated = {k: dict(v) for k, v in current_sections.items() if k.startswith("player.")}
-    updated[f"player.{name}"] = {
+    # Merge over the existing body so keys this form doesn't send survive.
+    section = dict(updated.get(f"player.{name}", {}))
+    section.update({
         "user_agent_match": ua_match if name != "default" else "",
         "performer_type": perf_type,
         "poster_format": poster,
-    }
+    })
+    mode = str(body.get("playlistMode", "")).strip()
+    if mode in _PLAYLIST_MODES:
+        section.update(_PLAYLIST_MODES[mode])
+    if "foldersAsSeries" in body:
+        section["folders_as_series"] = "true" if body.get("foldersAsSeries") else "false"
+    for ui_key, cfg_key in (("castStudio", "cast_studio"), ("castTags", "cast_tags"),
+                            ("episodeOwnArtwork", "episode_own_artwork")):
+        if ui_key in body:
+            section[cfg_key] = "true" if body.get(ui_key) else "false"
+    updated[f"player.{name}"] = section
     try:
         await asyncio.to_thread(_rewrite_player_sections, updated)
     except Exception as e:
@@ -594,6 +636,7 @@ _P5B_KEYS = [
     ("GENRE_TOP_N",           "GENRE_TOP_N",           "int",  25,           False),
     ("SERIES_TAG",            "SERIES_TAG",            "str",  "Series",     False),
     ("SERIES_EPISODE_PATTERNS","SERIES_EPISODE_PATTERNS","str", "",           True),
+    ("SERIES_NUMBER_BY_DATE", "SERIES_NUMBER_BY_DATE", "bool", False,        True),
     ("PLAYLIST_PARENT_TAG",   "PLAYLIST_PARENT_TAG",   "str",  "Playlists",  True),
     # --- Playback (pass 5) ---
     ("POSTER_CROP_ANCHOR",    "POSTER_CROP_ANCHOR",    "str",  "center",     False),
@@ -614,6 +657,16 @@ _P5B_KEYS = [
     ("FILTER_TAGS_MAX",           "FILTER_TAGS_MAX",           "int",  50,   True),
     ("GENRE_FILTER_LOGIC",        "GENRE_FILTER_LOGIC",        "str",  "AND", True),
     ("FILTER_TAGS_WALK_HIERARCHY","FILTER_TAGS_WALK_HIERARCHY","bool", True, True),
+    # --- Watch State ---
+    ("WATCH_STATE_READ_PLAYED",   "WATCH_STATE_READ_PLAYED",   "bool", True, True),
+    ("WATCH_STATE_READ_PROGRESS", "WATCH_STATE_READ_PROGRESS", "bool", True, True),
+    ("WATCH_STATE_READ_RESUME",   "WATCH_STATE_READ_RESUME",   "bool", True, True),
+    ("WATCH_STATE_READ_RECENT",   "WATCH_STATE_READ_RECENT",   "bool", True, True),
+    ("WATCH_STATE_READ_NEXTUP",   "WATCH_STATE_READ_NEXTUP",   "bool", True, True),
+    ("WATCH_STATE_READ_FILTERS",  "WATCH_STATE_READ_FILTERS",  "bool", True, True),
+    ("WATCH_STATE_WRITE_RESUME",  "WATCH_STATE_WRITE_RESUME",  "bool", True, True),
+    ("WATCH_STATE_WRITE_PLAYS",   "WATCH_STATE_WRITE_PLAYS",   "bool", True, True),
+    ("WATCH_STATE_WRITE_MANUAL",  "WATCH_STATE_WRITE_MANUAL",  "bool", True, True),
 ]
 
 

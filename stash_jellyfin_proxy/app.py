@@ -19,9 +19,12 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket  # noqa: F401 (kept for type hints)
 
 from stash_jellyfin_proxy.errors import ERROR_CONTRACT_HANDLERS
+from stash_jellyfin_proxy.mapping.series_numbering import SeriesNumberingMiddleware
 from stash_jellyfin_proxy.middleware.auth import AuthenticationMiddleware
+from stash_jellyfin_proxy.middleware.episode_art import EpisodeArtMiddleware
 from stash_jellyfin_proxy.middleware.logging import RequestLoggingMiddleware
 from stash_jellyfin_proxy.middleware.paths import CaseInsensitivePathMiddleware
+from stash_jellyfin_proxy.middleware.profile import PlayerProfileMiddleware
 from stash_jellyfin_proxy.middleware.ui_auth import UIConfigAuthMiddleware
 
 # --- Endpoint imports ---
@@ -100,6 +103,7 @@ from stash_jellyfin_proxy.endpoints.user_actions import (
     endpoint_user_item_favorite,
     endpoint_user_item_unfavorite,
     endpoint_user_played_items,
+    endpoint_user_playing_items,
     endpoint_user_unplayed_items,
 )
 from stash_jellyfin_proxy.endpoints.users import (
@@ -174,7 +178,7 @@ routes = [
     Route("/UserFavoriteItems/{item_id}/Delete", endpoint_user_item_unfavorite, methods=["POST", "DELETE"]),
     Route("/Users/{user_id}/PlayedItems/{item_id}", endpoint_user_played_items, methods=["POST"]),
     Route("/Users/{user_id}/PlayedItems/{item_id}", endpoint_user_unplayed_items, methods=["DELETE"]),
-    Route("/Users/{user_id}/PlayingItems/{item_id}", endpoint_user_played_items, methods=["POST", "DELETE"]),
+    Route("/Users/{user_id}/PlayingItems/{item_id}", endpoint_user_playing_items, methods=["POST", "DELETE"]),
     Route("/Users/{user_id}/UnplayedItems/{item_id}", endpoint_user_unplayed_items, methods=["POST", "DELETE"]),
     Route("/UserPlayedItems/{item_id}", endpoint_user_played_items, methods=["POST"]),
     Route("/UserPlayedItems/{item_id}", endpoint_user_unplayed_items, methods=["DELETE"]),
@@ -343,6 +347,9 @@ middleware = [
     Middleware(RequestLoggingMiddleware),
     Middleware(CaseInsensitivePathMiddleware),
     Middleware(AuthenticationMiddleware),
+    Middleware(PlayerProfileMiddleware),
+    Middleware(EpisodeArtMiddleware),
+    Middleware(SeriesNumberingMiddleware),
 ]
 
 # debug=False so Starlette's HTML debug page never leaks tracebacks.

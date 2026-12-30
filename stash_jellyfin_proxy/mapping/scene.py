@@ -16,7 +16,9 @@ from typing import Any, Dict, Optional
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.genre import compute_genres
 from stash_jellyfin_proxy.mapping.markers import chapters_from_scene
-from stash_jellyfin_proxy.util.series import parse_episode
+from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, season_label
+from stash_jellyfin_proxy.players.matcher import current_profile
+from stash_jellyfin_proxy.util.dates import premiere_timestamp
 from stash_jellyfin_proxy.util.sort import sort_name_for
 
 
@@ -242,6 +244,19 @@ def build_media_source(
     }
 
 
+def _cast_entry(name: str, role: str, entry_id: str) -> Dict[str, Any]:
+    """Cast & Crew entry for a studio or tag (see cast_studio/cast_tags)."""
+    return {
+        "Name": name,
+        "Type": "Actor",
+        "Role": role,
+        "Id": entry_id,
+        "PrimaryImageTag": entry_id,
+        "ImageTags": {"Primary": entry_id},
+        "ImageBlurHashes": {"Primary": {entry_id: "000000"}},
+    }
+
+
 def format_jellyfin_item(
     scene: Dict[str, Any],
     parent_id: str = "root-scenes",
@@ -274,8 +289,37 @@ def format_jellyfin_item(
     # Next Up).
     primary_tag = f"p{raw_id}"
     backdrop_tag = f"b{raw_id}"
+    # Watch-state sync: WATCH_STATE_READ_PLAYED hides the played flag,
+    # play count and last-played date; WATCH_STATE_READ_PROGRESS hides the
+    # resume position. Blank the values before the ETag so it tracks what
+    # the client actually sees (Infuse caches by ETag).
+    play_count = (scene.get("play_count") or 0) if runtime.WATCH_STATE_READ_PLAYED else 0
+    raw_resume = (scene.get("resume_time") or 0) if runtime.WATCH_STATE_READ_PROGRESS else 0
+    resume_seconds = float(raw_resume)
+    # LastPlayedDate belongs to the played state, but Infuse ignores a
+    # resume position without it (see below) — keep it for a shown resume.
+    last_played = scene.get("last_played_at") or None
+    if not (runtime.WATCH_STATE_READ_PLAYED or resume_seconds > 0):
+        last_played = None
+    # Studio/tag Cast & Crew links change People; key them into the ETag only
+    # when on so existing clients keep their cached ETags.
+    profile = current_profile()
+    cast_key = ""
+    if profile.cast_studio or profile.cast_tags:
+        cast_key = f"|cast:{int(profile.cast_studio)}{int(profile.cast_tags)}"
+    # Outside its own series an episode may carry scene-bound series/season
+    # ids, so clients that draw it with the series artwork show the scene.
+    is_episode = is_series_scene(scene)
+    bind_art = (is_episode and profile.episode_own_artwork
+                and not str(parent_id).startswith(("series-", "season-")))
+    art_key = "|ownart" if bind_art else ""
+    season_num, episode_num = episode_numbers({**scene, "title": title}) if is_episode else (0, 0)
+    # Numbers by date shift when an older scene is added, so they are part
+    # of the ETag; keyed only when on so existing ETags stay as they are.
+    number_key = (f"|{season_num}x{episode_num}"
+                  if is_episode and runtime.SERIES_NUMBER_BY_DATE else "")
     etag = hashlib.md5(
-        f"{item_id}|{scene.get('play_count') or 0}|{scene.get('resume_time') or 0}|{scene.get('last_played_at') or ''}".encode()
+        f"{item_id}|{play_count}|{raw_resume}|{last_played or ''}{cast_key}{art_key}{number_key}".encode()
     ).hexdigest()[:16]
 
     # Infuse ignores PlaybackPositionTicks on cold launch unless UserData
@@ -283,9 +327,6 @@ def format_jellyfin_item(
     # a valid datetime (not ""), PlayedPercentage must be present when a
     # resume exists, and ItemId must accompany Key. Senplayer is lenient
     # here; Infuse is not.
-    resume_seconds = float(scene.get("resume_time") or 0)
-    play_count = scene.get("play_count") or 0
-    last_played = scene.get("last_played_at") or None
     user_data = {
         "PlaybackPositionTicks": int(resume_seconds * 10000000),
         "PlayCount": play_count,
@@ -303,7 +344,6 @@ def format_jellyfin_item(
     # Consistency rule applies in browse, search, favorites, history — no
     # exceptions. Season/Episode numbers come from title parsing; unparseable
     # titles fall back to Season 0 so grouping still works.
-    is_episode = is_series_scene(scene)
     item_type = "Episode" if is_episode else "Movie"
 
     item = {
@@ -339,24 +379,18 @@ def format_jellyfin_item(
         studio_obj = scene.get("studio") or {}
         studio_id = studio_obj.get("id")
         studio_name = studio_obj.get("name") or ""
-        parsed = parse_episode(title)
-        season_num, episode_num = parsed if parsed else (0, 0)
         item["ParentIndexNumber"] = season_num
         item["IndexNumber"] = episode_num
         if studio_id:
-            item["SeriesId"] = f"series-{studio_id}"
+            bound = f"s{raw_id}" if bind_art else ""
+            item["SeriesId"] = f"series-{studio_id}{bound}"
             item["SeriesName"] = studio_name
-            item["SeasonId"] = f"season-{studio_id}-{season_num}"
-            item["SeasonName"] = f"Season {season_num}" if season_num else "Specials"
+            item["SeasonId"] = f"season-{studio_id}-{season_num}{bound}"
+            item["SeasonName"] = season_label(studio_id, season_num)
 
     if date:
         item["ProductionYear"] = int(date[:4])
-        if len(date) == 4:
-            item["PremiereDate"] = f"{date}-01-01T00:00:00.0000000Z"
-        elif len(date) == 7:
-            item["PremiereDate"] = f"{date}-01T00:00:00.0000000Z"
-        else:
-            item["PremiereDate"] = f"{date}T00:00:00.0000000Z"
+        item["PremiereDate"] = premiere_timestamp(date)
 
     # Overview is just the Stash `details` text now — the studio is already
     # exposed as a structured field (Studios[] below), appending "Studio: X"
@@ -421,6 +455,19 @@ def format_jellyfin_item(
     chapters = chapters_from_scene(scene)
     if chapters:
         item["Chapters"] = chapters
+
+    # Infuse renders Genres/Studios as plain text but passes Cast & Crew ids
+    # straight to /Items?personIds=, which endpoints/items resolves for
+    # studio-/tagitem- ids. Per-profile switches; tags follow the global
+    # genre settings (exactly the scene's Genres).
+    cast_extra = []
+    if profile.cast_studio and studio_obj.get("name") and studio_obj.get("id"):
+        cast_extra.append(_cast_entry(studio_obj["name"], "Studio", f"studio-{studio_obj['id']}"))
+    if profile.cast_tags:
+        for g in item.get("GenreItems", []):
+            cast_extra.append(_cast_entry(g["Name"], "Tag", f"tagitem-{g['Id'][len('genre-'):]}"))
+    if cast_extra:
+        item["People"] = item.get("People", []) + cast_extra
 
     if path:
         item["Path"] = path
@@ -543,6 +590,8 @@ def format_jellyfin_item(
             "Path": path,
             "Protocol": "File",
             "Type": "Default",
+            # Real Jellyfin sends this; the Roku app reads it with no missing check (#41).
+            "VideoType": "VideoFile",
             "Container": container,
             "RunTimeTicks": int(duration * 10000000) if duration else 0,
             "Size": int(file_size) if file_size else 0,

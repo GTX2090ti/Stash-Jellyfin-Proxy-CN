@@ -27,6 +27,27 @@ class Profile:
     # of listing the studio's scenes, so they get the semantically correct
     # "Studio" BaseItemKind. See _STUDIO_TYPE_PROFILES.
     studio_type: str = "BoxSet"
+    # Issue #29 (experimental): present each playlist as a one-season Series
+    # whose Episodes are the playlist scenes in stored order. SenPlayer only
+    # offers Next/Previous for Episodes (it walks /Shows/{id}/Episodes), so
+    # this is the shape that gives it a working queue. Off by default.
+    playlist_as_series: bool = False
+    # Issue #29: present Studio folders as a Series
+    # (seasons = scene year) for the same reason. Default on for SenPlayer.
+    folders_as_series: bool = False
+    # Infuse shows a scene's studio and genres only as plain text, but it
+    # passes Cast & Crew ids straight through to /Items?personIds=. With
+    # these on, the studio and the scene's genres (per the global genre
+    # settings) are appended to People so a tap opens their scenes. Off by
+    # default: other clients would list them as people.
+    cast_studio: bool = False
+    cast_tags: bool = False
+    # Infuse draws an Episode with its season's poster and its series'
+    # backdrop, i.e. the studio image. With this on, episodes listed outside
+    # their series show their own picture (mapping/episode_art.py). Default
+    # on for Infuse only: each such episode gets its own series id, which a
+    # client that indexes the library may list as separate shows.
+    episode_own_artwork: bool = False
 
 
 # Profiles where a BoxSet-typed studio lands in the client's Collections
@@ -53,6 +74,18 @@ _STUDIO_TYPE_PROFILES: Dict[str, str] = {
 #               Browses fine when shaped as movies/BoxSet.
 #   SenPlayer:  closed-source; no Jellyfin-playlist UI per App Store / forum.
 _PLAYLISTS_NON_NATIVE_PROFILES = frozenset({"swiftfin", "senplayer"})
+
+# Profiles that get playlists shaped as Series → Season → Episodes when the
+# config doesn't pin `playlist_as_series` explicitly (issue #29).
+#
+#   SenPlayer:  builds a Next/Previous queue only for Episodes (walks
+#               /Shows/{id}/Episodes). For Movie items in a folder/playlist it
+#               plays a queue of one — same on a real Jellyfin 10.10 server.
+_PLAYLISTS_AS_SERIES_PROFILES = frozenset({"senplayer"})
+# Same reasoning for Studio folders (folders_as_series). Tags stay as-is.
+_FOLDERS_AS_SERIES_PROFILES = frozenset({"senplayer"})
+# Infuse is the client known to draw episodes with the series artwork.
+_EPISODE_OWN_ARTWORK_PROFILES = frozenset({"infuse"})
 
 
 # Fallback if [player.default] is missing from config (migration failure, etc.).
@@ -92,6 +125,10 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
             default_cfg.get("playlist_native"), _HARDCODED_DEFAULT.playlist_native
         ),
         studio_type=default_cfg.get("studio_type", _HARDCODED_DEFAULT.studio_type),
+        playlist_as_series=_parse_bool(default_cfg.get("playlist_as_series"), False),
+        cast_studio=_parse_bool(default_cfg.get("cast_studio"), False),
+        cast_tags=_parse_bool(default_cfg.get("cast_tags"), False),
+        episode_own_artwork=_parse_bool(default_cfg.get("episode_own_artwork"), False),
     )
 
     profiles: List[Profile] = []
@@ -118,6 +155,17 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
             poster_format=body.get("poster_format", default.poster_format),
             playlist_native=playlist_native,
             studio_type=studio_type,
+            playlist_as_series=_parse_bool(
+                body.get("playlist_as_series"), name in _PLAYLISTS_AS_SERIES_PROFILES
+            ),
+            folders_as_series=_parse_bool(
+                body.get("folders_as_series"), name in _FOLDERS_AS_SERIES_PROFILES
+            ),
+            cast_studio=_parse_bool(body.get("cast_studio"), False),
+            cast_tags=_parse_bool(body.get("cast_tags"), False),
+            episode_own_artwork=_parse_bool(
+                body.get("episode_own_artwork"), name in _EPISODE_OWN_ARTWORK_PROFILES
+            ),
         ))
     profiles.append(default)
     return profiles
