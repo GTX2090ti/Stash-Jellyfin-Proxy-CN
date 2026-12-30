@@ -21,7 +21,11 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.stash.client import fetch_from_stash, _get_async_client, stash_query
 from stash_jellyfin_proxy.util.ids import get_file_id, get_numeric_id
-from stash_jellyfin_proxy.util.local_media import local_file_response, resolve_local_path
+from stash_jellyfin_proxy.util.local_media import (
+    content_disposition,
+    local_file_response,
+    resolve_local_path,
+)
 
 logger = logging.getLogger("stash-jellyfin-proxy")
 
@@ -199,7 +203,7 @@ async def endpoint_download(request):
         headers = {}
         if "content-length" in response.headers:
             headers["Content-Length"] = response.headers["content-length"]
-        headers["Content-Disposition"] = f'attachment; filename="{original_filename}"'
+        headers["Content-Disposition"] = content_disposition(original_filename, download=True)
 
         async def stream_generator():
             try:

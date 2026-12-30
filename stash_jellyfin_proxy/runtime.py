@@ -10,10 +10,15 @@ Never `from stash_jellyfin_proxy.runtime import STASH_URL` — that captures the
 import time. Always reach attributes through the module object so reads
 see current values (config can change via the Web UI hot-reload).
 
-**Write ownership:** only `config.bootstrap.run_bootstrap()` (at startup)
-and `ui.api.ui_api_config` (at Web UI save) mutate these attributes. Every
-other module is read-only. Keeping writes pinned to those two call sites
-is what makes hot-reload predictable.
+**Write ownership:** `config.bootstrap.run_bootstrap()` (at startup) and
+`ui.api.ui_api_config` (at Web UI save) mutate these attributes. Two other
+call sites write *state* rather than config and are deliberate exceptions:
+`stash.client` (STASH_VERSION / STASH_CONNECTED / GRAPHQL_URL, derived from
+a connection probe) and `middleware.auth` (BANNED_IPS, plus a config-file
+write through `config.helpers.save_config_value`). Every other module is
+read-only. Keeping config writes pinned to bootstrap + ui_api_config is
+what makes hot-reload predictable; all config-*file* writes go through
+`config.helpers`, which serialises them behind one lock.
 """
 from typing import Any, Dict, List, Optional, Set
 
@@ -81,6 +86,10 @@ ENABLE_IMAGE_RESIZE: bool = True
 ENABLE_TAG_FILTERS: bool = False
 ENABLE_ALL_TAGS: bool = False
 REQUIRE_AUTH_FOR_CONFIG: bool = False
+# Require a token for media paths too (video streams, subtitles, artwork),
+# which are otherwise public. Off by default — see
+# middleware/auth.py::_media_is_public for why.
+REQUIRE_AUTH_FOR_MEDIA: bool = False
 
 # --- Metadata scraping / Identify (endpoints/metadata.py) ---
 # Master switch for the Jellyfin metadata endpoints that bridge to Stash's
@@ -147,6 +156,14 @@ LOG_BACKUP_COUNT: int = 3
 BANNED_IPS: Set[str] = set()
 BAN_THRESHOLD: int = 10
 BAN_WINDOW_MINUTES: int = 15
+
+# --- Reverse proxy trust ---
+# When False (default) the client IP comes from the socket and
+# X-Forwarded-For / X-Real-IP are ignored. Set True only when this proxy
+# really sits behind a trusted reverse proxy (SWAG/nginx): those headers
+# are client-controlled, so honouring them unconditionally lets anyone
+# forge their address — bypassing the ban list, or framing another IP.
+TRUST_PROXY: bool = False
 
 # --- Runtime flags ---
 PROXY_RUNNING: bool = False

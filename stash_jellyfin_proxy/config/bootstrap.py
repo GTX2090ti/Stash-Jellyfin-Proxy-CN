@@ -84,6 +84,7 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
     LIBRARY_PATH_MAP = ""
     UI_LANGUAGE = "auto"
     REQUIRE_AUTH_FOR_CONFIG = False
+    REQUIRE_AUTH_FOR_MEDIA = False
     STASH_TIMEOUT = 30
     STASH_RETRIES = 3
     STASH_GRAPHQL_PATH = "/graphql"
@@ -98,6 +99,23 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
     BANNED_IPS = set()
     BAN_THRESHOLD = 10
     BAN_WINDOW_MINUTES = 15
+    TRUST_PROXY = False
+    # --- Metadata scraping / Identify (endpoints/metadata.py) ---
+    # Declared here so the values reach runtime as attributes; before this
+    # the keys were only read out of runtime.config at request time, which
+    # meant an environment override could never win over the file.
+    ENABLE_SCRAPING = True
+    SCRAPE_APPLY_RELATIONSHIPS = True
+    SCRAPE_APPLY_IMAGES = True
+    SCRAPE_RESULT_TTL_SECONDS = 1800
+    SCRAPE_NUMERIC_SCRAPERS = "fantiajp,GetchuDL"
+    SCRAPE_NUMERIC_URL_TEMPLATES = (
+        "fantiajp=https://fantia.jp/posts/{id}|https://fantia.jp/products/{id},"
+        "getchudl=https://dl.getchu.com/i/item{id}"
+    )
+    SCRAPE_ATTEMPT_TIMEOUT_SECONDS = 20
+    SCRAPE_SEARCH_BUDGET_SECONDS = 25
+    SCRAPE_STASHBOX_ENABLED = True
     SERIES_TAG = "Series"
     SERIES_EPISODE_PATTERNS = r"S(\d+)[:\.]?E(\d+), S(\d+)\s+E(\d+), Season\s*(\d+).*?Episode\s*(\d+)"
     PLAYER_PROFILES = []
@@ -188,6 +206,15 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         SERVER_NAME = cfg.get("SERVER_NAME", SERVER_NAME)
         SERVER_ID = cfg.get("SERVER_ID", SERVER_ID)
         PUBLIC_URL = cfg.get("PUBLIC_URL", PUBLIC_URL).strip().rstrip("/")
+        # Config-UI default language. Clamped to the same vocabulary the
+        # Web UI uses (ui/api.py::ui_index), so a typo in the file can't
+        # inject an arbitrary value into the <html lang> attribute.
+        # Without this read the key only ever took effect until the next
+        # restart: ui_api_config writes it to the file and sets the runtime
+        # attribute live, but nothing read it back at boot.
+        if "UI_LANGUAGE" in cfg:
+            raw_lang = (cfg.get("UI_LANGUAGE", UI_LANGUAGE) or "").strip().lower()
+            UI_LANGUAGE = raw_lang if raw_lang in ("auto", "en", "zh") else "auto"
         JELLYFIN_VERSION = cfg.get("JELLYFIN_VERSION", JELLYFIN_VERSION).strip() or JELLYFIN_VERSION
         if "DEFAULT_PAGE_SIZE" in cfg:
             DEFAULT_PAGE_SIZE = int(cfg.get("DEFAULT_PAGE_SIZE", DEFAULT_PAGE_SIZE))
@@ -211,6 +238,8 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
             LIBRARY_PATH_MAP = cfg.get("LIBRARY_PATH_MAP", "").strip()
         if "REQUIRE_AUTH_FOR_CONFIG" in cfg:
             REQUIRE_AUTH_FOR_CONFIG = parse_bool(cfg.get("REQUIRE_AUTH_FOR_CONFIG"), REQUIRE_AUTH_FOR_CONFIG)
+        if "REQUIRE_AUTH_FOR_MEDIA" in cfg:
+            REQUIRE_AUTH_FOR_MEDIA = parse_bool(cfg.get("REQUIRE_AUTH_FOR_MEDIA"), REQUIRE_AUTH_FOR_MEDIA)
         if "IMAGE_CACHE_MAX_SIZE" in cfg:
             IMAGE_CACHE_MAX_SIZE = int(cfg.get("IMAGE_CACHE_MAX_SIZE", 100))
         if "IMAGE_CACHE_TTL_HOURS" in cfg:
@@ -244,6 +273,36 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
             BAN_THRESHOLD = int(cfg.get("BAN_THRESHOLD", BAN_THRESHOLD))
         if "BAN_WINDOW_MINUTES" in cfg:
             BAN_WINDOW_MINUTES = int(cfg.get("BAN_WINDOW_MINUTES", BAN_WINDOW_MINUTES))
+        if "TRUST_PROXY" in cfg:
+            TRUST_PROXY = parse_bool(cfg.get("TRUST_PROXY"), TRUST_PROXY)
+        # --- Metadata scraping / Identify ---
+        if "ENABLE_SCRAPING" in cfg:
+            ENABLE_SCRAPING = parse_bool(cfg.get("ENABLE_SCRAPING"), ENABLE_SCRAPING)
+        if "SCRAPE_APPLY_RELATIONSHIPS" in cfg:
+            SCRAPE_APPLY_RELATIONSHIPS = parse_bool(cfg.get("SCRAPE_APPLY_RELATIONSHIPS"), SCRAPE_APPLY_RELATIONSHIPS)
+        if "SCRAPE_APPLY_IMAGES" in cfg:
+            SCRAPE_APPLY_IMAGES = parse_bool(cfg.get("SCRAPE_APPLY_IMAGES"), SCRAPE_APPLY_IMAGES)
+        if "SCRAPE_STASHBOX_ENABLED" in cfg:
+            SCRAPE_STASHBOX_ENABLED = parse_bool(cfg.get("SCRAPE_STASHBOX_ENABLED"), SCRAPE_STASHBOX_ENABLED)
+        if "SCRAPE_RESULT_TTL_SECONDS" in cfg:
+            try:
+                SCRAPE_RESULT_TTL_SECONDS = max(0, int(cfg.get("SCRAPE_RESULT_TTL_SECONDS", SCRAPE_RESULT_TTL_SECONDS)))
+            except ValueError:
+                pass
+        if "SCRAPE_ATTEMPT_TIMEOUT_SECONDS" in cfg:
+            try:
+                SCRAPE_ATTEMPT_TIMEOUT_SECONDS = max(1, int(cfg.get("SCRAPE_ATTEMPT_TIMEOUT_SECONDS", SCRAPE_ATTEMPT_TIMEOUT_SECONDS)))
+            except ValueError:
+                pass
+        if "SCRAPE_SEARCH_BUDGET_SECONDS" in cfg:
+            try:
+                SCRAPE_SEARCH_BUDGET_SECONDS = max(1, int(cfg.get("SCRAPE_SEARCH_BUDGET_SECONDS", SCRAPE_SEARCH_BUDGET_SECONDS)))
+            except ValueError:
+                pass
+        if "SCRAPE_NUMERIC_SCRAPERS" in cfg:
+            SCRAPE_NUMERIC_SCRAPERS = (cfg.get("SCRAPE_NUMERIC_SCRAPERS", SCRAPE_NUMERIC_SCRAPERS) or "").strip()
+        if "SCRAPE_NUMERIC_URL_TEMPLATES" in cfg:
+            SCRAPE_NUMERIC_URL_TEMPLATES = (cfg.get("SCRAPE_NUMERIC_URL_TEMPLATES", SCRAPE_NUMERIC_URL_TEMPLATES) or "").strip()
         if "series_tag" in cfg:
             SERIES_TAG = cfg.get("series_tag", SERIES_TAG).strip()
         if "series_episode_patterns" in cfg:
@@ -355,6 +414,9 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
     if os.getenv("REQUIRE_AUTH_FOR_CONFIG"):
         REQUIRE_AUTH_FOR_CONFIG = os.getenv("REQUIRE_AUTH_FOR_CONFIG", "").lower() in ("true", "yes", "1", "on")
         env_overrides.append("REQUIRE_AUTH_FOR_CONFIG")
+    if os.getenv("REQUIRE_AUTH_FOR_MEDIA"):
+        REQUIRE_AUTH_FOR_MEDIA = os.getenv("REQUIRE_AUTH_FOR_MEDIA", "").lower() in ("true", "yes", "1", "on")
+        env_overrides.append("REQUIRE_AUTH_FOR_MEDIA")
     if os.getenv("STASH_GRAPHQL_PATH"):
         STASH_GRAPHQL_PATH = normalize_path(os.getenv("STASH_GRAPHQL_PATH"))
         env_overrides.append("STASH_GRAPHQL_PATH")
@@ -367,6 +429,57 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
     if os.getenv("LIBRARY_PATH_MAP"):
         LIBRARY_PATH_MAP = os.getenv("LIBRARY_PATH_MAP", "").strip()
         env_overrides.append("LIBRARY_PATH_MAP")
+    if os.getenv("UI_LANGUAGE"):
+        raw_lang = os.getenv("UI_LANGUAGE", "").strip().lower()
+        UI_LANGUAGE = raw_lang if raw_lang in ("auto", "en", "zh") else "auto"
+        env_overrides.append("UI_LANGUAGE")
+    if os.getenv("TRUST_PROXY"):
+        TRUST_PROXY = os.getenv("TRUST_PROXY", "").lower() in ("true", "yes", "1", "on")
+        env_overrides.append("TRUST_PROXY")
+    # --- Metadata scraping / Identify (env wins over the config file) ---
+    for _env_key in ("ENABLE_SCRAPING", "SCRAPE_APPLY_RELATIONSHIPS",
+                     "SCRAPE_APPLY_IMAGES", "SCRAPE_STASHBOX_ENABLED"):
+        _raw = os.getenv(_env_key)
+        if _raw is None:
+            continue
+        _val = _raw.strip().lower() in ("true", "yes", "1", "on")
+        if _env_key == "ENABLE_SCRAPING":
+            ENABLE_SCRAPING = _val
+        elif _env_key == "SCRAPE_APPLY_RELATIONSHIPS":
+            SCRAPE_APPLY_RELATIONSHIPS = _val
+        elif _env_key == "SCRAPE_APPLY_IMAGES":
+            SCRAPE_APPLY_IMAGES = _val
+        else:
+            SCRAPE_STASHBOX_ENABLED = _val
+        env_overrides.append(_env_key)
+    for _env_key, _attr, _floor in (
+        ("SCRAPE_RESULT_TTL_SECONDS", "SCRAPE_RESULT_TTL_SECONDS", 0),
+        ("SCRAPE_ATTEMPT_TIMEOUT_SECONDS", "SCRAPE_ATTEMPT_TIMEOUT_SECONDS", 1),
+        ("SCRAPE_SEARCH_BUDGET_SECONDS", "SCRAPE_SEARCH_BUDGET_SECONDS", 1),
+    ):
+        _raw = os.getenv(_env_key)
+        if _raw is None:
+            continue
+        try:
+            _parsed = max(_floor, int(_raw))
+        except ValueError:
+            continue
+        if _attr == "SCRAPE_RESULT_TTL_SECONDS":
+            SCRAPE_RESULT_TTL_SECONDS = _parsed
+        elif _attr == "SCRAPE_ATTEMPT_TIMEOUT_SECONDS":
+            SCRAPE_ATTEMPT_TIMEOUT_SECONDS = _parsed
+        else:
+            SCRAPE_SEARCH_BUDGET_SECONDS = _parsed
+        env_overrides.append(_env_key)
+    for _env_key in ("SCRAPE_NUMERIC_SCRAPERS", "SCRAPE_NUMERIC_URL_TEMPLATES"):
+        _raw = os.getenv(_env_key)
+        if _raw is None:
+            continue
+        if _env_key == "SCRAPE_NUMERIC_SCRAPERS":
+            SCRAPE_NUMERIC_SCRAPERS = _raw.strip()
+        else:
+            SCRAPE_NUMERIC_URL_TEMPLATES = _raw.strip()
+        env_overrides.append(_env_key)
     if os.getenv("IMAGE_CACHE_TTL_HOURS"):
         try:
             IMAGE_CACHE_TTL_HOURS = float(os.getenv("IMAGE_CACHE_TTL_HOURS"))
@@ -534,6 +647,30 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
             print(f"  Likely cause: /config mounted as an anonymous Docker volume or tmpfs, or not mounted at all.")
             print(f"  Settings, SERVER_ID, and ACCESS_TOKEN will reset on every restart until /config is fixed.")
 
+    # ---- Fold env overrides back into cfg ----
+    # endpoints/metadata.py resolves the scraping knobs from runtime.config
+    # *first* and only falls back to the runtime attribute, so an
+    # environment override that isn't mirrored here would still lose to a
+    # value sitting in the config file.
+    for _key, _value in (
+        ("ENABLE_SCRAPING", ENABLE_SCRAPING),
+        ("SCRAPE_APPLY_RELATIONSHIPS", SCRAPE_APPLY_RELATIONSHIPS),
+        ("SCRAPE_APPLY_IMAGES", SCRAPE_APPLY_IMAGES),
+        ("SCRAPE_STASHBOX_ENABLED", SCRAPE_STASHBOX_ENABLED),
+        ("SCRAPE_RESULT_TTL_SECONDS", SCRAPE_RESULT_TTL_SECONDS),
+        ("SCRAPE_ATTEMPT_TIMEOUT_SECONDS", SCRAPE_ATTEMPT_TIMEOUT_SECONDS),
+        ("SCRAPE_SEARCH_BUDGET_SECONDS", SCRAPE_SEARCH_BUDGET_SECONDS),
+        ("SCRAPE_NUMERIC_SCRAPERS", SCRAPE_NUMERIC_SCRAPERS),
+        ("SCRAPE_NUMERIC_URL_TEMPLATES", SCRAPE_NUMERIC_URL_TEMPLATES),
+    ):
+        if _key in env_overrides:
+            if _value is True:
+                cfg[_key] = "true"
+            elif _value is False:
+                cfg[_key] = "false"
+            else:
+                cfg[_key] = str(_value)
+
     # ---- Publish to stash_jellyfin_proxy.runtime ----
     runtime.publish(
         STASH_URL=STASH_URL,
@@ -566,6 +703,7 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         LIBRARY_PATH_MAP=LIBRARY_PATH_MAP,
         UI_LANGUAGE=UI_LANGUAGE,
         REQUIRE_AUTH_FOR_CONFIG=REQUIRE_AUTH_FOR_CONFIG,
+        REQUIRE_AUTH_FOR_MEDIA=REQUIRE_AUTH_FOR_MEDIA,
         DEFAULT_PAGE_SIZE=DEFAULT_PAGE_SIZE,
         MAX_PAGE_SIZE=MAX_PAGE_SIZE,
         IMAGE_CACHE_MAX_SIZE=IMAGE_CACHE_MAX_SIZE,
@@ -579,6 +717,16 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         BANNED_IPS=BANNED_IPS,
         BAN_THRESHOLD=BAN_THRESHOLD,
         BAN_WINDOW_MINUTES=BAN_WINDOW_MINUTES,
+        TRUST_PROXY=TRUST_PROXY,
+        ENABLE_SCRAPING=ENABLE_SCRAPING,
+        SCRAPE_APPLY_RELATIONSHIPS=SCRAPE_APPLY_RELATIONSHIPS,
+        SCRAPE_APPLY_IMAGES=SCRAPE_APPLY_IMAGES,
+        SCRAPE_RESULT_TTL_SECONDS=SCRAPE_RESULT_TTL_SECONDS,
+        SCRAPE_NUMERIC_SCRAPERS=SCRAPE_NUMERIC_SCRAPERS,
+        SCRAPE_NUMERIC_URL_TEMPLATES=SCRAPE_NUMERIC_URL_TEMPLATES,
+        SCRAPE_ATTEMPT_TIMEOUT_SECONDS=SCRAPE_ATTEMPT_TIMEOUT_SECONDS,
+        SCRAPE_SEARCH_BUDGET_SECONDS=SCRAPE_SEARCH_BUDGET_SECONDS,
+        SCRAPE_STASHBOX_ENABLED=SCRAPE_STASHBOX_ENABLED,
         CONFIG_FILE=config_file,
         LOCAL_CONFIG_FILE=local_config_file,
         CONFIG_WRITABLE=CONFIG_WRITABLE,

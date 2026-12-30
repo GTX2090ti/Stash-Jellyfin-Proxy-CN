@@ -117,6 +117,13 @@ _MAX_RELATIONSHIPS = 30
 # --------------------------------------------------------------------------
 # Config helpers — conf-file keys win over the compiled-in defaults, which
 # is what makes the knobs above hot-editable from the Web UI / conf file.
+#
+# Reading runtime.config first is deliberate and load-bearing: bootstrap
+# folds any environment override for these keys back into runtime.config
+# (see config/bootstrap.py), so "env wins over file" still holds on this
+# path, and ui_api_config writes the file *and* mutates the runtime
+# attribute. Flipping the order here would make every runtime.config-based
+# override — including the ones the unit tests inject — silently inert.
 # --------------------------------------------------------------------------
 
 def _flag(key: str, default: bool) -> bool:

@@ -6,12 +6,19 @@ tags from a running dev proxy, hits the representative endpoint set, and
 writes one fixture JSON per request. The replay test loads these and
 replays against the current proxy to detect regressions during refactor.
 
-Run from repo root with the dev proxy up at http://192.168.0.200:18096:
+Run from repo root with a dev proxy up:
 
+    SJP_TEST_BASE=http://127.0.0.1:8096 \
+    SJP_TEST_TOKEN=<access token> \
+    SJP_TEST_USER_ID=<user id> \
     python3 tests/characterization/capture.py
+
+`--base` still overrides SJP_TEST_BASE. Nothing is hardcoded: the dev
+address, user id and access token used to be literals here.
 """
 import argparse
 import json
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -22,10 +29,10 @@ from typing import Any, Dict, List, Optional, Tuple
 THIS_DIR = Path(__file__).resolve().parent
 FIXTURE_DIR = THIS_DIR / "fixtures"
 
-# Dev-stack defaults — matches the baseline dev conf.
-BASE = "http://192.168.0.200:18096"
-USER_ID = "bed0fa2f-5a08-543a-96eb-ef0150360506"
-ACCESS_TOKEN = "a89fc0ca-e371-4023-b85f-afcf1fc7d44b"
+# Dev-stack settings — all from the environment, no committed defaults.
+BASE = os.environ.get("SJP_TEST_BASE", "").rstrip("/")
+USER_ID = os.environ.get("SJP_TEST_USER_ID", "")
+ACCESS_TOKEN = os.environ.get("SJP_TEST_TOKEN", "")
 AUTH = f'MediaBrowser Client="char-capture", Device="dev", DeviceId="char-001", Version="6.02", Token="{ACCESS_TOKEN}"'
 
 # Sample-size targets per plan §2.1 / §12 Q1.
@@ -139,7 +146,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=BASE)
     args = ap.parse_args()
-    BASE = args.base
+    BASE = args.base.rstrip("/")
+
+    missing = [
+        name for name, value in (
+            ("base (--base or SJP_TEST_BASE)", BASE),
+            ("SJP_TEST_USER_ID", USER_ID),
+            ("SJP_TEST_TOKEN", ACCESS_TOKEN),
+        ) if not value
+    ]
+    if missing:
+        sys.exit("capture.py: missing " + ", ".join(missing))
 
     print(f"Capturing fixtures from {BASE} → {FIXTURE_DIR}")
     if FIXTURE_DIR.exists():

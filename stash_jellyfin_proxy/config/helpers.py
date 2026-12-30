@@ -1,6 +1,42 @@
 """Pure helpers for config-value coercion, normalization, and persistence."""
 import os
+import threading
 import uuid
+
+# Serialises every config-file rewrite in this process. Three writers touch
+# the same file — bootstrap at boot, ui_api_config on save, and the IP-ban
+# persister in middleware/auth.py — and each does read-modify-write. Without
+# a lock, two concurrent saves can both read the pre-save text and the
+# second write silently drops the first one's key.
+_WRITE_LOCK = threading.RLock()
+
+
+def _write_lines_atomic(config_file: str, lines) -> None:
+    """Write `lines` to `config_file` via a temp file + os.replace.
+
+    A crash, a full disk or a concurrent reader mid-write leaves the
+    previous config intact instead of a truncated file that the loader
+    would read as "no keys at all" and silently fall back to defaults.
+    Best-effort: the original file mode is copied onto the replacement so
+    a container's chowned /config keeps its permissions.
+    """
+    tmp_path = f"{config_file}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp_path, os.stat(config_file).st_mode & 0o7777)
+        except OSError:
+            pass
+        os.replace(tmp_path, config_file)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def parse_bool(value, default=True):
@@ -125,50 +161,51 @@ def save_config_value(config_file: str, key: str, value: str, comment: str = Non
     section's dict — so a flat key appended below a trailing player
     profile block would be invisible to bootstrap on the next load.
     """
-    if not os.path.isfile(config_file):
-        with open(config_file, 'w', encoding='utf-8') as f:
+    with _WRITE_LOCK:
+        if not os.path.isfile(config_file):
+            block = []
             if comment:
-                f.write(f'# {comment}\n')
-            f.write(f'{key} = {value}\n')
+                block.append(f'# {comment}\n')
+            block.append(f'{key} = {value}\n')
+            _write_lines_atomic(config_file, block)
+            return True
+
+        with open(config_file, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+
+        # Strip every existing line for this key (active or commented),
+        # regardless of section. Also strip any prior occurrence of the
+        # same comment line we're about to insert — otherwise repeated
+        # saves of a per-boot key (CONFIG_LAST_BOOT_AT) accumulate one
+        # extra comment copy per boot.
+        comment_marker = f'# {comment}'.strip() if comment else None
+        cleaned = []
+        for line in lines:
+            if _line_matches_key(line, key):
+                continue
+            if comment_marker and line.strip() == comment_marker:
+                continue
+            cleaned.append(line)
+
+        new_block = []
+        if comment:
+            new_block.append(f'# {comment}\n')
+        new_block.append(f'{key} = {value}\n')
+
+        insertion_idx = find_global_insert_idx(cleaned)
+        if insertion_idx is None:
+            if cleaned and not cleaned[-1].endswith('\n'):
+                cleaned.append('\n')
+            if cleaned and cleaned[-1].strip() != '':
+                cleaned.append('\n')
+            cleaned.extend(new_block)
+        else:
+            new_block.append('\n')
+            cleaned[insertion_idx:insertion_idx] = new_block
+
+        cleaned = collapse_blank_runs(cleaned)
+        _write_lines_atomic(config_file, cleaned)
         return True
-
-    with open(config_file, 'r', encoding='utf-8') as f:
-        lines = f.readlines()
-
-    # Strip every existing line for this key (active or commented),
-    # regardless of section. Also strip any prior occurrence of the
-    # same comment line we're about to insert — otherwise repeated
-    # saves of a per-boot key (CONFIG_LAST_BOOT_AT) accumulate one
-    # extra comment copy per boot.
-    comment_marker = f'# {comment}'.strip() if comment else None
-    cleaned = []
-    for line in lines:
-        if _line_matches_key(line, key):
-            continue
-        if comment_marker and line.strip() == comment_marker:
-            continue
-        cleaned.append(line)
-
-    new_block = []
-    if comment:
-        new_block.append(f'# {comment}\n')
-    new_block.append(f'{key} = {value}\n')
-
-    insertion_idx = find_global_insert_idx(cleaned)
-    if insertion_idx is None:
-        if cleaned and not cleaned[-1].endswith('\n'):
-            cleaned.append('\n')
-        if cleaned and cleaned[-1].strip() != '':
-            cleaned.append('\n')
-        cleaned.extend(new_block)
-    else:
-        new_block.append('\n')
-        cleaned[insertion_idx:insertion_idx] = new_block
-
-    cleaned = collapse_blank_runs(cleaned)
-    with open(config_file, 'w', encoding='utf-8') as f:
-        f.writelines(cleaned)
-    return True
 
 
 def save_server_id_to_config(config_file: str, server_id: str) -> bool:

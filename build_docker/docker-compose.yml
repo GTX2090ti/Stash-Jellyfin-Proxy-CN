@@ -38,13 +38,17 @@ services:
     # networks:
     #   - stash_network
     
-    # Healthcheck uses proxy port (more reliable than UI which can be disabled)
+    # Healthcheck uses proxy port (more reliable than UI which can be disabled).
+    # start_period must cover the real boot time: the proxy does not listen
+    # until bootstrap has resolved library counts against Stash, which took
+    # 95-100s on a 2300-scene library. At 15s the first ~3 probes fail and
+    # the container is marked unhealthy before it ever serves a request.
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8096/System/Info/Public"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 120s
 
 # Uncomment if you need to connect to Stash in another container
 # networks:

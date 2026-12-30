@@ -22,6 +22,7 @@ from stash_jellyfin_proxy.errors import ERROR_CONTRACT_HANDLERS
 from stash_jellyfin_proxy.middleware.auth import AuthenticationMiddleware
 from stash_jellyfin_proxy.middleware.logging import RequestLoggingMiddleware
 from stash_jellyfin_proxy.middleware.paths import CaseInsensitivePathMiddleware
+from stash_jellyfin_proxy.middleware.ui_auth import UIConfigAuthMiddleware
 
 # --- Endpoint imports ---
 from stash_jellyfin_proxy.endpoints.images import endpoint_image, endpoint_chapter_image
@@ -383,6 +384,10 @@ ui_routes = [
 
 ui_middleware = [
     Middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], allow_private_network=True),
+    # Inside CORS so browser preflights (which carry no credentials) are
+    # answered before the gate, exactly like the proxy app's stack. Inert
+    # unless REQUIRE_AUTH_FOR_CONFIG is true and SJS_PASSWORD is set.
+    Middleware(UIConfigAuthMiddleware),
 ]
 
 ui_app = Starlette(debug=False, routes=ui_routes, middleware=ui_middleware)

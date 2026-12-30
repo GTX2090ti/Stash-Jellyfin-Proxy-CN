@@ -557,6 +557,11 @@ _P5B_KEYS = [
     ("UI_LANGUAGE",           "UI_LANGUAGE",           "str",  "auto",       True),
     # --- Connection ---
     ("PUBLIC_URL",            "PUBLIC_URL",            "str",  "",           True),
+    # --- Security ---
+    # Media paths (video streams, subtitles, artwork) are public by default
+    # because some clients probe them before/while logging in. This requires
+    # a token for them too; read per request, so it applies immediately.
+    ("REQUIRE_AUTH_FOR_MEDIA", "REQUIRE_AUTH_FOR_MEDIA", "bool", False,       True),
     # --- Multi-file (merged) scenes (local fork) ---
     # Advertise every file of a merged scene as its own selectable version;
     # non-primary files are then served off disk rather than from Stash.
@@ -574,8 +579,12 @@ _P5B_KEYS = [
     ("SCRAPE_APPLY_IMAGES",        "SCRAPE_APPLY_IMAGES",        "bool", True, True),
     ("SCRAPE_RESULT_TTL_SECONDS",  "SCRAPE_RESULT_TTL_SECONDS",  "int",  1800, True),
     ("SCRAPE_NUMERIC_SCRAPERS",    "SCRAPE_NUMERIC_SCRAPERS",    "str",  "fantiajp,GetchuDL", True),
+    # Default comes from runtime, not a literal: the table used to carry a
+    # shortened copy without the `|…/products/{id}` shape, so "reset to
+    # default" in the UI silently dropped the Fantia product variant that
+    # runtime.SCRAPE_NUMERIC_URL_TEMPLATES documents and ships.
     ("SCRAPE_NUMERIC_URL_TEMPLATES", "SCRAPE_NUMERIC_URL_TEMPLATES", "str",
-     "fantiajp=https://fantia.jp/posts/{id},getchudl=https://dl.getchu.com/i/item{id}", True),
+     runtime.SCRAPE_NUMERIC_URL_TEMPLATES, True),
     ("SCRAPE_ATTEMPT_TIMEOUT_SECONDS", "SCRAPE_ATTEMPT_TIMEOUT_SECONDS", "int", 20, True),
     ("SCRAPE_SEARCH_BUDGET_SECONDS", "SCRAPE_SEARCH_BUDGET_SECONDS", "int", 25, True),
     ("SCRAPE_STASHBOX_ENABLED", "SCRAPE_STASHBOX_ENABLED", "bool", True, True),

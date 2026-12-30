@@ -5,8 +5,12 @@ can shift on Stash rescan) are stripped via normalizer.normalize before
 comparison. A fixture JSON file in fixtures/ is a self-contained test case:
 request + expected response.
 
-Run against a live dev proxy:
+Run against a live dev proxy (nothing is hardcoded any more — the
+address, token and user id all come from the environment, and the whole
+module skips when they are absent):
 
+    SJP_TEST_BASE=http://127.0.0.1:8096 \
+    SJP_TEST_TOKEN=<access token> \
     ~/bin/download_epubs/bin/python -m pytest tests/characterization -x -v
 
 To update expectations after an intentional behavior change, re-run
@@ -25,9 +29,17 @@ from tests.characterization.normalizer import normalize
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
-BASE = os.environ.get("SJP_TEST_BASE", "http://192.168.0.200:18096")
-ACCESS_TOKEN = os.environ.get("SJP_TEST_TOKEN", "a89fc0ca-e371-4023-b85f-afcf1fc7d44b")
+# No defaults: a dev-stack address and a real access token used to be
+# committed here, which both leaked a credential and made the suite fail
+# (rather than skip) on any machine that isn't that dev stack.
+BASE = os.environ.get("SJP_TEST_BASE", "").rstrip("/")
+ACCESS_TOKEN = os.environ.get("SJP_TEST_TOKEN", "")
 AUTH = f'MediaBrowser Client="char-replay", Device="dev", DeviceId="char-001", Version="6.02", Token="{ACCESS_TOKEN}"'
+
+pytestmark = pytest.mark.skipif(
+    not BASE or not ACCESS_TOKEN,
+    reason="set SJP_TEST_BASE and SJP_TEST_TOKEN to replay against a live proxy",
+)
 
 
 def _request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Tuple[int, Any, str]:
