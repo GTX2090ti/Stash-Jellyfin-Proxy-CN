@@ -743,7 +743,7 @@ async function renderProfileList() {
             ${p.isDefault
               ? escapeHtml(t("— default —"))
               : escapeHtml(t("match: {v}", { v: p.userAgentMatch || t("(empty)") }))}
-            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)} · playlists: ${escapeHtml(p.playlistMode || "native")}${p.foldersAsSeries ? " · folders as series" : ""}${p.castStudio ? " · studio in cast" : ""}${p.castTags ? " · tags in cast" : ""}${p.protocolLanguage ? ` · lang: ${escapeHtml(p.protocolLanguage)}` : ""}
+            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)} · ${escapeHtml(t("playlists: {v}", { v: p.playlistMode || "native" }))}${p.foldersAsSeries ? ` · ${escapeHtml(t("folders as series"))}` : ""}${p.castStudio ? ` · ${escapeHtml(t("studio in cast"))}` : ""}${p.castTags ? ` · ${escapeHtml(t("tags in cast"))}` : ""}${p.protocolLanguage ? ` · ${escapeHtml(t("lang: {v}", { v: p.protocolLanguage }))}` : ""}
           </div>
         </div>
         <div class="profile-actions">

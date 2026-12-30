@@ -63,6 +63,7 @@
     "Libraries": "媒体库",
     "Players": "播放器",
     "Playback": "播放",
+    "Watch State": "观看状态",
     "Search": "搜索",
     "System": "系统",
     "Logs": "日志",
@@ -205,8 +206,8 @@
       "媒体库结构调整需要重启，以便所有客户端看到一致的目录布局。",
     "Genre resolution is cached at startup. Changing the mode or source tag needs a restart to rebuild the cache.":
       "类型解析结果在启动时缓存。修改模式或来源标签需要重启以重建缓存。",
-    "Episode patterns apply immediately on save. The Series Tag change requires a restart (studio classification is cached at startup).":
-      "剧集规则保存后立即生效。剧集标签的修改需要重启（片商分类在启动时缓存）。",
+    "Episode patterns and numbering apply immediately on save. The Series Tag change requires a restart (studio classification is cached at startup).":
+      "剧集规则与编号方式保存后立即生效。剧集标签的修改需要重启（片商分类在启动时缓存）。",
     "The crop anchor is baked into cached artwork. Restart clears the image cache so new posters use the new anchor.":
       "裁剪锚点会被写入已缓存的海报。重启会清空图片缓存，使新海报使用新锚点。",
     "Applied immediately on save. The next library browse that doesn't send an explicit sort preference will use the new default.":
@@ -270,6 +271,9 @@
     "Episode Pattern List": "剧集标题规则列表",
     "One regex per line. Each must capture two groups: (season, episode). First match wins. No match → Season 0, auto-numbered.":
       "每行一条正则。每条必须捕获两个分组：(季, 集)。首个匹配生效。无匹配 → 归入第 0 季并自动编号。",
+    "Number episodes by release date": "按发行日期为剧集编号",
+    "Studios where at most half of the titles match a pattern get one season per release year, with episodes in release order. Titles stay as they are.":
+      "对于标题匹配规则的比例不超过一半的片商，按发行年份各归为一季，剧集按发行顺序排列。标题保持不变。",
     "Test a Scene Title": "测试场景标题",
     "S02:E05 — Some Episode": "S02:E05 — 某集标题",
     "Test": "测试",
@@ -324,6 +328,26 @@
     "Portrait (2:3 crop)": "竖版（裁剪为 2:3）",
     "Landscape (original 16:9)": "横版（原始 16:9）",
     "Original (no processing)": "原始（不做处理）",
+    "Playlist Display": "播放列表显示方式",
+    "Native playlist": "原生播放列表",
+    "Folder (BoxSet)": "文件夹（合集）",
+    "Series (episodes)": "剧集（分集）",
+    "Native: full playlist UI (Infuse, Jellyfin web). Folder: browse-only for clients without a playlist screen (Swiftfin). Series: each playlist is a one-season show so Next/Previous step through it in order (SenPlayer).":
+      "原生：完整的播放列表界面（Infuse、Jellyfin 网页端）。文件夹：适用于没有播放列表界面的客户端，仅可浏览（Swiftfin）。剧集：每个播放列表呈现为只有一季的剧集，上一集/下一集可按顺序切换（SenPlayer）。",
+    "Client Text Language": "客户端文本语言",
+    "Inherit (server default)": "继承（服务器默认）",
+    "Language of the performer overviews and library names this client receives. \"Inherit\" follows System → Media Client Text Language.":
+      "此客户端接收到的演员简介与媒体库名称所使用的语言。「继承」跟随 系统 → 媒体客户端文本语言。",
+    "Show Studio folders as series": "将片商文件夹显示为剧集",
+    "Each Studio, and each tag under the Tags library, becomes a show with one season per year, so Next/Previous work inside it (SenPlayer). Tag Group libraries are not affected.":
+      "每个片商以及「标签」媒体库下的每个标签都会成为一个剧集，按年份各分一季，从而使上一集/下一集功能可用（SenPlayer）。标签分组媒体库不受影响。",
+    "Show studio in Cast & Crew": "在演职人员中显示片商",
+    "Show tags in Cast & Crew": "在演职人员中显示标签",
+    "Adds the scene's studio and its genre tags (as set under Libraries → Genre Configuration) after the performers, so tapping one lists its scenes (Infuse). Other clients would show them as people.":
+      "在演员之后加入该场景的片商及其类型标签（按 媒体库 → 类型配置 中的设置），点击即可列出相关场景（Infuse）。其他客户端会将其显示为人物。",
+    "Show episodes and seasons with their own picture": "分集与季显示各自的图片",
+    "Infuse shows scenes of a series studio with the studio's image in Recently Added, tag lists and as the detail background. Turn this on to show the scene's own picture there, and each season with its newest scene.":
+      "Infuse 在「最近添加」、标签列表与详情背景中会以片商图片显示剧集片商的场景。开启后，这些位置将显示场景自己的图片，每季则使用其最新场景的图片。",
     "Cancel": "取消",
     "Profile name must be lowercase letters/digits/underscore": "配置名只能包含小写字母、数字与下划线",
     "Profile {name} saved.": "配置 {name} 已保存。",
@@ -331,6 +355,11 @@
       "删除配置 [{name}]？匹配 '{ua}' 的客户端将回退到 [default]。",
     "Profile {name} deleted.": "配置 {name} 已删除。",
     "Delete failed: {e}": "删除失败：{e}",
+    "playlists: {v}": "播放列表：{v}",
+    "folders as series": "片商文件夹按剧集显示",
+    "studio in cast": "演职人员含片商",
+    "tags in cast": "演职人员含标签",
+    "lang: {v}": "文本语言：{v}",
 
     /* ---- Playback tab ---- */
     "Image formatting, sort defaults, Home-tab hero": "图片处理、排序默认值、首页主视觉",
@@ -369,6 +398,38 @@
     "Minimum Rating": "最低评分",
     "Scenes with a Stash rating at or above this threshold are eligible. Only applies when \"Top Rated\" is selected.":
       "Stash 评分不低于该阈值的场景才会入选。仅在选择「高评分」时生效。",
+
+    /* ---- Watch State tab ---- */
+    "What watch progress is shared between Stash and your players": "Stash 与播放器之间共享哪些观看进度",
+    "Read from Stash": "从 Stash 读取",
+    "Played status": "已播放状态",
+    "Played flag, play count and last-played date on every scene. Off: all scenes appear unwatched.":
+      "每个场景的已播放标记、播放次数与最近播放日期。关闭后，所有场景都显示为未播放。",
+    "Resume position": "续播位置",
+    "Playback progress on every scene. Off: every scene starts from the beginning.":
+      "每个场景的播放进度。关闭后，所有场景都从头开始播放。",
+    "Continue Watching": "继续观看",
+    "Off: the Continue Watching row stays empty.": "关闭后，「继续观看」行保持为空。",
+    "Recently watched banner": "最近观看横幅",
+    "Off: the “Recently watched” banner source falls back to “Recently added”.":
+      "关闭后，「最近观看」横幅来源回退为「最近添加」。",
+    "Next Up": "接下来播放",
+    "Off: the Next Up row stays empty.": "关闭后，「接下来播放」行保持为空。",
+    "Played filters & sorting": "已播放筛选与排序",
+    "Off: “Played” shows nothing, “Unplayed” shows everything; sorting by play count or date played uses the default sort.":
+      "关闭后，「已播放」不显示任何内容，「未播放」显示全部内容；按播放次数或播放日期排序时使用默认排序。",
+    "Only what players see changes — Stash itself is never modified by these settings.":
+      "仅改变播放器看到的内容——这些设置从不修改 Stash 本身。",
+    "Write to Stash": "写入 Stash",
+    "Save where playback stopped.": "保存播放停止的位置。",
+    "Play history": "播放历史",
+    "Record plays, play duration and auto-mark played at 90 %.":
+      "记录播放、播放时长，并在播放至 90 % 时自动标记为已播放。",
+    "Manual mark played/unplayed": "手动标记已播放/未播放",
+    "Apply “Mark as played/unplayed” from players to Stash.":
+      "将播放器中的「标记为已播放/未播放」应用到 Stash。",
+    "Changes apply immediately. Some players (e.g. Infuse) cache watch state until you refresh the library. Read and write can be mixed: with reading on and writing off, a scene marked played in a player shows as unwatched again on the next refresh.":
+      "更改立即生效。部分播放器（如 Infuse）会缓存观看状态，直到刷新媒体库。读取与写入可混合使用：开启读取但关闭写入时，在播放器中标记为已播放的场景会在下次刷新后重新显示为未播放。",
 
     /* ---- Search tab ---- */
     "Search scope and filter-panel behavior": "搜索范围与筛选面板行为",
@@ -410,6 +471,10 @@
     "Language used by this configuration UI. \"Automatic\" follows the browser and falls back to English.":
       "本配置界面使用的语言。选择「自动」时跟随浏览器，并回退到英文。",
     "Automatic (browser)": "自动（跟随浏览器）",
+    "Media Client Text Language": "媒体客户端文本语言",
+    "Follow Interface Language": "跟随界面语言",
+    "Language of the text the proxy generates itself and sends to media clients — performer overviews and library names. Pin it here to keep client text independent of this UI's language; a per-player override lives in Players → profile.":
+      "代理自行生成并发送给媒体客户端的文本（演员简介与媒体库名称）所使用的语言。可在此固定，让客户端文本与配置界面的语言相互独立；按客户端覆盖可在 播放器 → 配置 中设置。",
     "Server Identity": "服务器标识",
     "Server Name": "服务器名称",
     "Display name shown in client server lists.": "在客户端服务器列表中显示的名称。",
