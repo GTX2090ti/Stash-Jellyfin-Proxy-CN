@@ -2,6 +2,30 @@
 
 > `CN.x` 为本分支自研版本号（倒序在上）；CN.3 起应用内版本号带 `CN.x` 后缀。CN.x 之前为上游（feldorn/Stash-Jellyfin-Proxy）的发布记录。
 
+### v7.9.2-CN.18 —— 协议层语言解耦（自研）
+
+**问题**：协议层有两处代理自己拼出来的字符串直接读 `runtime.UI_LANGUAGE`（一个 Web UI 设置），
+且 `auto` 强制中文 —— 与 `MULTIFILE-AND-I18N.md` §3.5「协议响应体里不会混入中文」矛盾；
+切换配置界面语言会静默改变所有媒体客户端看到的文案。
+
+**改动**：
+
+1. 新增 `mapping/language.py::protocol_language()`：按请求解析
+   `player profile.protocol_language > runtime.UI_LANGUAGE > 英文`；
+   `auto` 与任何无法识别的值解析为英文（协议响应默认语言中立）。
+2. `players/profiles.py` 新增 `protocol_language` 字段（`zh` / `en` / 空=继承），
+   可在 `[player.<name>]` 里按客户端设置；非法值一律回落为「继承」。
+3. `mapping/performer.py::_t()` 改走该解析器，不再直读 `UI_LANGUAGE`。
+4. `endpoints/views.py` 媒体库名改为 `_LIBRARY_NAMES` 中英表 + `_library_name()`，
+   `/Users/{id}/Views` 与 `/Library/VirtualFolders` 都跟随请求语言。
+5. `MULTIFILE-AND-I18N.md` §3.5 结论修正；README 配置表补充说明。
+
+**行为变化（需注意）**：默认（`UI_LANGUAGE=auto`）下，演员 Overview 与媒体库名**由中文变为英文**。
+要保留中文：`UI_LANGUAGE = zh`（实例级），或 `[player.<name>] protocol_language = zh`（按客户端）。
+
+**验证**：`tests/unit` 677 例全绿（新增 `test_protocol_language.py` 16 例；
+`test_performer_fields.py` 中编码旧契约的两例已按新契约更新）。
+
 ### v7.9.2-CN.17 —— 同步上游 v7.3.10 → v7.9.2 + 安全收口（自研）
 
 **上游同步**：合并 `upstream/main`（`1419a33`，v7.9.2），共 69 个提交、55 个文件。

@@ -53,21 +53,20 @@ LIST_FIELDS = (
 
 
 def _t(zh: str, en: str) -> str:
-    """Pick the UI language for server-generated prose.
+    """Pick the language for server-generated prose.
 
     This Overview is synthesised in Python, so the front-end translator in
     i18n.js can never see it — it rewrites DOM text nodes, and this string
     arrives already-assembled in a JSON payload. It therefore has to be
-    localised here, or a Chinese user gets an English actor card.
+    localised here.
 
-    "auto" resolves to Chinese rather than falling back to English: this
-    proxy is operated by a Chinese user, and the language switcher in the
-    sidebar still overrides the choice at runtime for anyone who wants
-    English.
+    The language comes from `mapping.language.protocol_language()`: the
+    current request's player profile first, then `runtime.UI_LANGUAGE`, and
+    English for `auto` / anything unrecognised — protocol payloads stay
+    language-neutral unless Chinese is asked for explicitly.
     """
-    from stash_jellyfin_proxy import runtime
-    pref = str(getattr(runtime, "UI_LANGUAGE", "auto") or "auto").lower()
-    return en if pref.startswith("en") else zh
+    from stash_jellyfin_proxy.mapping.language import is_chinese
+    return zh if is_chinese() else en
 
 
 def _age_from(birthdate: str) -> Optional[int]:

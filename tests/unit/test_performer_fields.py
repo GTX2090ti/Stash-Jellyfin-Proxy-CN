@@ -176,18 +176,20 @@ def test_overview_summarises_structured_attributes():
 # inside a JSON payload, so the front-end translator never sees it. It has
 # to be localised server-side or a Chinese user gets an English actor card.
 
-def test_overview_is_chinese_under_auto_default():
-    """"auto" must resolve to Chinese, not fall through to English."""
+def test_overview_is_english_under_auto_default():
+    """"auto" must resolve to English: protocol payloads stay
+    language-neutral unless Chinese is asked for explicitly (see
+    mapping/language.py)."""
     monkey = runtime.UI_LANGUAGE
     runtime.UI_LANGUAGE = "auto"
     try:
         ov = build_overview(_performer(details=None))
     finally:
         runtime.UI_LANGUAGE = monkey
-    assert "女性演员" in ov
-    assert "Female performer" not in ov
-    assert "来自 Japan" in ov
-    assert "片库中有 12 部作品" in ov
+    assert "Female performer" in ov
+    assert "女性演员" not in ov
+    assert "from Japan" in ov
+    assert "12 scenes in library" in ov
 
 
 def test_overview_is_chinese_under_explicit_zh():
@@ -234,7 +236,16 @@ def test_overview_handles_a_performer_with_nothing_set():
     bare = {"id": "1", "name": "X", "scene_count": 0}
     ov = build_overview(bare)
     assert ov.strip()
-    assert "演员" in ov
+    # Default protocol language is English; Chinese needs an explicit opt-in.
+    assert "Performer" in ov
+
+    monkey = runtime.UI_LANGUAGE
+    runtime.UI_LANGUAGE = "zh"
+    try:
+        ov_zh = build_overview(bare)
+    finally:
+        runtime.UI_LANGUAGE = monkey
+    assert "演员" in ov_zh
 
 
 def test_overview_includes_measurements_and_aliases():

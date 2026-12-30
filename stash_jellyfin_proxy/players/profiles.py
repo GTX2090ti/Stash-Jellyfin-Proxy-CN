@@ -48,6 +48,11 @@ class Profile:
     # on for Infuse only: each such episode gets its own series id, which a
     # client that indexes the library may list as separate shows.
     episode_own_artwork: bool = False
+    # Language for strings the proxy generates itself (performer Overview,
+    # media library names). "zh" / "en"; empty means "inherit the instance
+    # setting" (runtime.UI_LANGUAGE, which itself defaults to English for
+    # protocol payloads). See mapping/language.py.
+    protocol_language: str = ""
 
 
 # Profiles where a BoxSet-typed studio lands in the client's Collections
@@ -107,6 +112,20 @@ def _parse_bool(raw: str, default: bool) -> bool:
     return str(raw).strip().lower() in ("true", "yes", "1", "on")
 
 
+def _parse_language(raw) -> str:
+    """`protocol_language` from a [player.*] section: "zh" / "en" / "".
+
+    Anything else (including "auto") means "inherit the instance setting",
+    so a typo can never silently pin a client to the wrong language.
+    """
+    value = str(raw or "").strip().lower()
+    if value.startswith("zh"):
+        return "zh"
+    if value.startswith("en"):
+        return "en"
+    return ""
+
+
 def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
     """Load profiles from a dict-of-dicts (as produced by the section-aware
     config loader). Returns a list with [player.default] last so matching
@@ -129,6 +148,7 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
         cast_studio=_parse_bool(default_cfg.get("cast_studio"), False),
         cast_tags=_parse_bool(default_cfg.get("cast_tags"), False),
         episode_own_artwork=_parse_bool(default_cfg.get("episode_own_artwork"), False),
+        protocol_language=_parse_language(default_cfg.get("protocol_language")),
     )
 
     profiles: List[Profile] = []
@@ -165,6 +185,10 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
             cast_tags=_parse_bool(body.get("cast_tags"), False),
             episode_own_artwork=_parse_bool(
                 body.get("episode_own_artwork"), name in _EPISODE_OWN_ARTWORK_PROFILES
+            ),
+            protocol_language=(
+                _parse_language(body.get("protocol_language"))
+                or default.protocol_language
             ),
         ))
     profiles.append(default)

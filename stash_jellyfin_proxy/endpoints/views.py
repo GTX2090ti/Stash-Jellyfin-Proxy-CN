@@ -113,6 +113,30 @@ async def _has_series_studios() -> bool:
 
 # --- User views / virtual folders ---
 
+# Library display names, keyed by library id: (English, Chinese). The
+# language comes from mapping.language.protocol_language() — the current
+# request's player profile first, then runtime.UI_LANGUAGE, then English —
+# so the protocol layer stays language-neutral unless Chinese is asked for.
+_LIBRARY_NAMES = {
+    "root-scenes": ("Scenes", "场景"),
+    "root-studios": ("Studios", "厂商"),
+    "root-performers": ("Performers", "演员"),
+    "root-groups": ("Groups", "分组"),
+    "root-series": ("Series", "系列"),
+    "root-playlists": ("Playlists", "播放列表"),
+    "root-tags": ("Tags", "标签"),
+}
+
+
+def _library_name(lib_id: str) -> str:
+    """Display name for one of the built-in libraries, in the request's
+    protocol language. Unknown ids (TAG_GROUPS folders) keep their own
+    name — those come from the user's Stash tags, not from us."""
+    from stash_jellyfin_proxy.mapping.language import is_chinese
+    en, zh = _LIBRARY_NAMES.get(lib_id, (lib_id, lib_id))
+    return zh if is_chinese() else en
+
+
 def _library_image_tag(lib_id: str) -> str:
     """Per-library cache-busting tag for the library-tile image.
 
@@ -235,21 +259,21 @@ async def endpoint_user_views(request):
     sidebar/top-level entries in every client."""
     counts = await _library_counts()
     items = [
-        _make_library("场景",     "root-scenes",     "movies", counts.get("root-scenes", 0)),
-        _make_library("厂商",    "root-studios",    "movies", counts.get("root-studios", 0)),
-        _make_library("演员", "root-performers", "movies", counts.get("root-performers", 0)),
-        _make_library("分组",     "root-groups",     "movies", counts.get("root-groups", 0)),
+        _make_library(_library_name("root-scenes"),     "root-scenes",     "movies", counts.get("root-scenes", 0)),
+        _make_library(_library_name("root-studios"),    "root-studios",    "movies", counts.get("root-studios", 0)),
+        _make_library(_library_name("root-performers"), "root-performers", "movies", counts.get("root-performers", 0)),
+        _make_library(_library_name("root-groups"),     "root-groups",     "movies", counts.get("root-groups", 0)),
     ]
     # Series library: appears only when at least one studio has SERIES_TAG.
     # Swiftfin gets tvshows for native Series nav; Infuse/SenPlayer get movies
     # (their tvshows renderer shows a blank/unnamed folder).
     if await _has_series_studios():
         series_count = await _series_count()
-        items.append(_make_library("系列", "root-series", _series_collection_type(request), series_count))
+        items.append(_make_library(_library_name("root-series"), "root-series", _series_collection_type(request), series_count))
     if await _has_playlists():
-        items.append(_make_library("播放列表", "root-playlists", playlist_collection_type(request), await _playlist_count()))
+        items.append(_make_library(_library_name("root-playlists"), "root-playlists", playlist_collection_type(request), await _playlist_count()))
     if runtime.ENABLE_TAG_FILTERS:
-        items.append(_make_library("标签", "root-tags", "movies", counts.get("root-tags", 0)))
+        items.append(_make_library(_library_name("root-tags"), "root-tags", "movies", counts.get("root-tags", 0)))
     for tag_name in sorted(runtime.TAG_GROUPS, key=str.lower):
         tag_id = f"tag-{tag_name.lower().replace(' ', '-')}"
         items.append(_make_library(tag_name, tag_id, "movies", counts.get(tag_id, 0)))
@@ -285,17 +309,17 @@ async def endpoint_virtual_folders(request):
     # paths, leaving its local catalog empty (search, All Movies, playlists
     # all return nothing). The path is a label only; nothing reads it.
     folders = [
-        {"Name": "场景",     "Locations": ["/stash/scenes"],     "CollectionType": "movies", "ItemId": "root-scenes"},
-        {"Name": "厂商",    "Locations": ["/stash/studios"],    "CollectionType": "movies", "ItemId": "root-studios"},
-        {"Name": "演员", "Locations": ["/stash/performers"], "CollectionType": "movies", "ItemId": "root-performers"},
-        {"Name": "分组",     "Locations": ["/stash/groups"],     "CollectionType": "movies", "ItemId": "root-groups"},
+        {"Name": _library_name("root-scenes"),     "Locations": ["/stash/scenes"],     "CollectionType": "movies", "ItemId": "root-scenes"},
+        {"Name": _library_name("root-studios"),    "Locations": ["/stash/studios"],    "CollectionType": "movies", "ItemId": "root-studios"},
+        {"Name": _library_name("root-performers"), "Locations": ["/stash/performers"], "CollectionType": "movies", "ItemId": "root-performers"},
+        {"Name": _library_name("root-groups"),     "Locations": ["/stash/groups"],     "CollectionType": "movies", "ItemId": "root-groups"},
     ]
     if await _has_series_studios():
-        folders.append({"Name": "系列", "Locations": ["/stash/series"], "CollectionType": _series_collection_type(request), "ItemId": "root-series"})
+        folders.append({"Name": _library_name("root-series"), "Locations": ["/stash/series"], "CollectionType": _series_collection_type(request), "ItemId": "root-series"})
     if await _has_playlists():
-        folders.append({"Name": "播放列表", "Locations": ["/stash/playlists"], "CollectionType": playlist_collection_type(request), "ItemId": "root-playlists"})
+        folders.append({"Name": _library_name("root-playlists"), "Locations": ["/stash/playlists"], "CollectionType": playlist_collection_type(request), "ItemId": "root-playlists"})
     if runtime.ENABLE_TAG_FILTERS:
-        folders.append({"Name": "标签", "Locations": ["/stash/tags"], "CollectionType": "movies", "ItemId": "root-tags"})
+        folders.append({"Name": _library_name("root-tags"), "Locations": ["/stash/tags"], "CollectionType": "movies", "ItemId": "root-tags"})
     for tag_name in sorted(runtime.TAG_GROUPS, key=str.lower):
         tag_id = f"tag-{tag_name.lower().replace(' ', '-')}"
         folders.append({"Name": tag_name, "Locations": [f"/stash/{tag_id}"], "CollectionType": "movies", "ItemId": tag_id})
