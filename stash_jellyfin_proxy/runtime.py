@@ -80,6 +80,16 @@ LIBRARY_PATH_MAP: str = ""
 # UI in a language other than the deployment default.
 UI_LANGUAGE: str = "auto"
 
+# Language of the strings the proxy generates itself and ships inside
+# Jellyfin payloads — the performer Overview and the media library names.
+# "auto" follows UI_LANGUAGE; "en" / "zh" pin it independently, so the
+# dashboard language no longer has to dictate what media clients see.
+# A [player.<name>] protocol_language overrides this per client.
+# Resolution order: profile.protocol_language > PROTOCOL_LANGUAGE >
+# UI_LANGUAGE > Chinese (this fork's historical default).
+# See mapping/language.py.
+PROTOCOL_LANGUAGE: str = "auto"
+
 # --- Feature toggles ---
 ENABLE_FILTERS: bool = True
 ENABLE_IMAGE_RESIZE: bool = True

@@ -176,20 +176,28 @@ def test_overview_summarises_structured_attributes():
 # inside a JSON payload, so the front-end translator never sees it. It has
 # to be localised server-side or a Chinese user gets an English actor card.
 
-def test_overview_is_english_under_auto_default():
-    """"auto" must resolve to English: protocol payloads stay
-    language-neutral unless Chinese is asked for explicitly (see
-    mapping/language.py)."""
+def test_overview_is_chinese_under_auto_default():
+    """"auto" everywhere keeps this fork's historical Chinese default."""
     monkey = runtime.UI_LANGUAGE
     runtime.UI_LANGUAGE = "auto"
     try:
         ov = build_overview(_performer(details=None))
     finally:
         runtime.UI_LANGUAGE = monkey
+    assert "女性演员" in ov
+    assert "Female performer" not in ov
+    assert "来自 Japan" in ov
+    assert "片库中有 12 部作品" in ov
+
+
+def test_protocol_language_switch_forces_english(monkeypatch):
+    """The instance switch wins over UI_LANGUAGE, so client text can be
+    pinned independently of the dashboard language."""
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "en")
+    ov = build_overview(_performer(details=None))
     assert "Female performer" in ov
     assert "女性演员" not in ov
-    assert "from Japan" in ov
-    assert "12 scenes in library" in ov
 
 
 def test_overview_is_chinese_under_explicit_zh():
@@ -236,16 +244,15 @@ def test_overview_handles_a_performer_with_nothing_set():
     bare = {"id": "1", "name": "X", "scene_count": 0}
     ov = build_overview(bare)
     assert ov.strip()
-    # Default protocol language is English; Chinese needs an explicit opt-in.
-    assert "Performer" in ov
+    assert "演员" in ov
 
     monkey = runtime.UI_LANGUAGE
-    runtime.UI_LANGUAGE = "zh"
+    runtime.UI_LANGUAGE = "en"
     try:
-        ov_zh = build_overview(bare)
+        ov_en = build_overview(bare)
     finally:
         runtime.UI_LANGUAGE = monkey
-    assert "演员" in ov_zh
+    assert "Performer" in ov_en
 
 
 def test_overview_includes_measurements_and_aliases():

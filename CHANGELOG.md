@@ -2,6 +2,36 @@
 
 > `CN.x` 为本分支自研版本号（倒序在上）；CN.3 起应用内版本号带 `CN.x` 后缀。CN.x 之前为上游（feldorn/Stash-Jellyfin-Proxy）的发布记录。
 
+### v7.9.2-CN.19 —— 协议层语言改为三层可切换（自研）
+
+**背景**：CN.18 把协议层自生成文案（演员 Overview、媒体库名）的默认值改成了英文。
+现改为**可切换**，并把默认值恢复为本分支的历史行为（中文），避免升级后客户端文案突变。
+
+**三层开关**（按请求解析，前者命中即用；`auto` / 空值 / 非法值一律落到下一层）：
+
+```
+[player.<name>] protocol_language  >  PROTOCOL_LANGUAGE  >  UI_LANGUAGE  >  中文
+```
+
+| 层 | 位置 | 生效方式 |
+|---|---|---|
+| 按客户端 | Web 界面「播放器 → profile → Client Text Language」，或 `[player.<name>] protocol_language = zh\|en` | 保存即生效 |
+| 实例开关 | Web 界面「系统 → Media Client Text Language」，或 `PROTOCOL_LANGUAGE = auto\|zh\|en`（conf / env） | live，无需重启 |
+| 界面默认 | `UI_LANGUAGE` | 兜底 |
+
+**改动**：
+
+1. `runtime.py` / `config/bootstrap.py` 新增 `PROTOCOL_LANGUAGE`（默认 `auto`，conf + env + publish）。
+2. `mapping/language.py` 改为上述三层解析，兜底为中文。
+3. `ui/api.py`：`_P5B_KEYS` 增加 `PROTOCOL_LANGUAGE`（live）；播放器 profile 的读/写接口与
+   `[player.*]` 落盘键序增加 `protocol_language`。
+4. `ui/templates/index.html` + `ui/static/app.js`：系统页新增「Media Client Text Language」下拉；
+   profile 编辑器新增「Client Text Language」下拉（Inherit / 简体中文 / English），列表行显示 `lang: xx`。
+5. 文档：`MULTIFILE-AND-I18N.md` §3.5 改为三层可切换说明；README 配置表补充。
+
+**验证**：`tests/unit` 679 例全绿（`test_protocol_language.py` 重写为覆盖三层与回落；
+`test_performer_fields.py` 恢复 auto=中文 的历史契约，并新增 `PROTOCOL_LANGUAGE=en` 覆盖用例）。
+
 ### v7.9.2-CN.18 —— 协议层语言解耦（自研）
 
 **问题**：协议层有两处代理自己拼出来的字符串直接读 `runtime.UI_LANGUAGE`（一个 Web UI 设置），
@@ -22,6 +52,7 @@
 
 **行为变化（需注意）**：默认（`UI_LANGUAGE=auto`）下，演员 Overview 与媒体库名**由中文变为英文**。
 要保留中文：`UI_LANGUAGE = zh`（实例级），或 `[player.<name>] protocol_language = zh`（按客户端）。
+> **已被 CN.19 取代**：默认恢复为中文，并新增 `PROTOCOL_LANGUAGE` 实例开关，详见上一节。
 
 **验证**：`tests/unit` 677 例全绿（新增 `test_protocol_language.py` 16 例；
 `test_performer_fields.py` 中编码旧契约的两例已按新契约更新）。

@@ -743,7 +743,7 @@ async function renderProfileList() {
             ${p.isDefault
               ? escapeHtml(t("— default —"))
               : escapeHtml(t("match: {v}", { v: p.userAgentMatch || t("(empty)") }))}
-            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)} · playlists: ${escapeHtml(p.playlistMode || "native")}${p.foldersAsSeries ? " · folders as series" : ""}${p.castStudio ? " · studio in cast" : ""}${p.castTags ? " · tags in cast" : ""}
+            · ${escapeHtml(p.performerType)} · ${escapeHtml(p.posterFormat)} · playlists: ${escapeHtml(p.playlistMode || "native")}${p.foldersAsSeries ? " · folders as series" : ""}${p.castStudio ? " · studio in cast" : ""}${p.castTags ? " · tags in cast" : ""}${p.protocolLanguage ? ` · lang: ${escapeHtml(p.protocolLanguage)}` : ""}
           </div>
         </div>
         <div class="profile-actions">
@@ -785,6 +785,7 @@ function openProfileEditor(name) {
   qs("#profile-editor-cast-studio").checked = !!(existing && existing.castStudio);
   qs("#profile-editor-cast-tags").checked = !!(existing && existing.castTags);
   qs("#profile-editor-episode-art").checked = !!(existing && existing.episodeOwnArtwork);
+  qs("#profile-editor-language").value = (existing && existing.protocolLanguage) || "";
 
   modal.classList.add("open");
 }
@@ -815,6 +816,7 @@ async function saveProfileEditor() {
       castStudio: qs("#profile-editor-cast-studio").checked,
       castTags: qs("#profile-editor-cast-tags").checked,
       episodeOwnArtwork: qs("#profile-editor-episode-art").checked,
+      protocolLanguage: qs("#profile-editor-language").value,
     });
     toast(t("Profile {name} saved.", { name: name }), "success");
     closeProfileEditor();

@@ -2,9 +2,13 @@
 
 The proxy generates a few strings itself — the performer Overview and the
 media library names — so they cannot be translated by the Web UI's i18n
-engine. These tests pin the resolution order and the new default:
+engine. These tests pin the resolution order and the switchability:
 
-    profile.protocol_language  >  runtime.UI_LANGUAGE  >  English
+    profile.protocol_language  >  PROTOCOL_LANGUAGE  >  UI_LANGUAGE  >  zh
+
+Every level is switchable at runtime; "auto" / empty / unknown values fall
+through to the next level, and an untouched config keeps this fork's
+historical Chinese default.
 """
 import pytest
 
@@ -17,8 +21,9 @@ from stash_jellyfin_proxy.players.profiles import Profile, load_profiles
 
 @pytest.fixture(autouse=True)
 def _clean_language(monkeypatch):
-    """No request profile, instance setting back to its default."""
+    """No request profile, both instance settings back to their defaults."""
     monkeypatch.setattr(runtime, "UI_LANGUAGE", "auto")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "auto")
     token = matcher.set_current_profile(matcher.hardcoded_default())
     yield
     matcher.reset_current_profile(token)
@@ -31,60 +36,74 @@ def _profile(**over) -> Profile:
     return Profile(**base)
 
 
-def test_auto_resolves_to_english():
-    """Protocol payloads must stay language-neutral by default."""
-    assert protocol_language() == "en"
-    assert is_chinese() is False
+def test_untouched_config_keeps_the_historical_chinese_default():
+    assert protocol_language() == "zh"
+    assert is_chinese() is True
 
 
 @pytest.mark.parametrize("value,expected", [
     ("en", "en"), ("EN", "en"), ("en-US", "en"),
     ("zh", "zh"), ("zh-CN", "zh"), ("ZH", "zh"),
-    ("auto", "en"), ("", "en"), ("nonsense", "en"),
 ])
-def test_instance_setting_values(monkeypatch, value, expected):
-    monkeypatch.setattr(runtime, "UI_LANGUAGE", value)
+def test_protocol_language_switch(monkeypatch, value, expected):
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", value)
     assert protocol_language() == expected
 
 
-def test_profile_beats_instance_setting():
-    """A per-client opt-in wins over the instance-wide default."""
-    token = matcher.set_current_profile(_profile(protocol_language="zh"))
-    try:
-        assert protocol_language() == "zh"
-    finally:
-        matcher.reset_current_profile(token)
+@pytest.mark.parametrize("value", ["auto", "", "nonsense"])
+def test_unknown_protocol_language_falls_through(monkeypatch, value):
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", value)
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "en")
+    assert protocol_language() == "en"
 
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "auto")
+    assert protocol_language() == "zh"
+
+
+def test_protocol_language_beats_ui_language(monkeypatch):
+    """The instance switch decouples client text from the dashboard."""
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "en")
+    assert protocol_language() == "en"
+
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "en")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "zh")
+    assert protocol_language() == "zh"
+
+
+def test_profile_beats_both_instance_settings(monkeypatch):
+    """A per-client opt-in wins over everything."""
+    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "zh")
     token = matcher.set_current_profile(_profile(protocol_language="en"))
     try:
-        runtime.UI_LANGUAGE = "zh"
         assert protocol_language() == "en"
     finally:
         matcher.reset_current_profile(token)
 
 
-def test_empty_profile_language_inherits_instance_setting(monkeypatch):
-    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
+def test_empty_profile_language_inherits(monkeypatch):
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "en")
     token = matcher.set_current_profile(_profile(protocol_language=""))
     try:
-        assert protocol_language() == "zh"
+        assert protocol_language() == "en"
     finally:
         matcher.reset_current_profile(token)
 
 
 def test_library_names_follow_the_language(monkeypatch):
-    assert views_mod._library_name("root-scenes") == "Scenes"
-    assert views_mod._library_name("root-playlists") == "Playlists"
-
-    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
     assert views_mod._library_name("root-scenes") == "场景"
     assert views_mod._library_name("root-playlists") == "播放列表"
+
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "en")
+    assert views_mod._library_name("root-scenes") == "Scenes"
+    assert views_mod._library_name("root-playlists") == "Playlists"
 
 
 def test_tag_group_libraries_keep_their_own_name(monkeypatch):
     """TAG_GROUPS folders are named after the user's Stash tags."""
     assert views_mod._library_name("tag-some-tag") == "tag-some-tag"
-    monkeypatch.setattr(runtime, "UI_LANGUAGE", "zh")
+    monkeypatch.setattr(runtime, "PROTOCOL_LANGUAGE", "en")
     assert views_mod._library_name("tag-some-tag") == "tag-some-tag"
 
 

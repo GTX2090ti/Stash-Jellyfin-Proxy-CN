@@ -97,6 +97,7 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
     MULTI_FILE_SCENES = False
     LIBRARY_PATH_MAP = ""
     UI_LANGUAGE = "auto"
+    PROTOCOL_LANGUAGE = "auto"
     REQUIRE_AUTH_FOR_CONFIG = False
     REQUIRE_AUTH_FOR_MEDIA = False
     STASH_TIMEOUT = 30
@@ -229,6 +230,12 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         if "UI_LANGUAGE" in cfg:
             raw_lang = (cfg.get("UI_LANGUAGE", UI_LANGUAGE) or "").strip().lower()
             UI_LANGUAGE = raw_lang if raw_lang in ("auto", "en", "zh") else "auto"
+        # Language of the strings the proxy generates itself (performer
+        # Overview, media library names). "auto" follows UI_LANGUAGE; see
+        # mapping/language.py for the full resolution order.
+        if "PROTOCOL_LANGUAGE" in cfg:
+            raw_plang = (cfg.get("PROTOCOL_LANGUAGE", PROTOCOL_LANGUAGE) or "").strip().lower()
+            PROTOCOL_LANGUAGE = raw_plang if raw_plang in ("auto", "en", "zh") else "auto"
         JELLYFIN_VERSION = cfg.get("JELLYFIN_VERSION", JELLYFIN_VERSION).strip() or JELLYFIN_VERSION
         if "DEFAULT_PAGE_SIZE" in cfg:
             DEFAULT_PAGE_SIZE = int(cfg.get("DEFAULT_PAGE_SIZE", DEFAULT_PAGE_SIZE))
@@ -447,6 +454,10 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         raw_lang = os.getenv("UI_LANGUAGE", "").strip().lower()
         UI_LANGUAGE = raw_lang if raw_lang in ("auto", "en", "zh") else "auto"
         env_overrides.append("UI_LANGUAGE")
+    if os.getenv("PROTOCOL_LANGUAGE"):
+        raw_plang = os.getenv("PROTOCOL_LANGUAGE", "").strip().lower()
+        PROTOCOL_LANGUAGE = raw_plang if raw_plang in ("auto", "en", "zh") else "auto"
+        env_overrides.append("PROTOCOL_LANGUAGE")
     if os.getenv("TRUST_PROXY"):
         TRUST_PROXY = os.getenv("TRUST_PROXY", "").lower() in ("true", "yes", "1", "on")
         env_overrides.append("TRUST_PROXY")
@@ -716,6 +727,7 @@ def run_bootstrap(config_file: str, local_config_file: str) -> None:
         MULTI_FILE_SCENES=MULTI_FILE_SCENES,
         LIBRARY_PATH_MAP=LIBRARY_PATH_MAP,
         UI_LANGUAGE=UI_LANGUAGE,
+        PROTOCOL_LANGUAGE=PROTOCOL_LANGUAGE,
         REQUIRE_AUTH_FOR_CONFIG=REQUIRE_AUTH_FOR_CONFIG,
         REQUIRE_AUTH_FOR_MEDIA=REQUIRE_AUTH_FOR_MEDIA,
         DEFAULT_PAGE_SIZE=DEFAULT_PAGE_SIZE,

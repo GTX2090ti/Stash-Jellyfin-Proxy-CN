@@ -242,21 +242,26 @@ GET /Videos/scene-13-f751/stream   Range: bytes=0-1023
 | `mapping/performer.py` | 演员 `Overview` | Python 侧合成，CN.12 起按语言本地化 |
 | `endpoints/views.py` | 媒体库名（`/Users/{id}/Views`、`/Library/VirtualFolders`） | 库名常量 |
 
-CN.18 起这两处统一走 `mapping/language.py::protocol_language()`，**按请求解析**：
+CN.18 起这两处统一走 `mapping/language.py::protocol_language()`，**按请求解析、三层可切换**：
 
 ```
-当前请求的 player profile `protocol_language`  >  runtime.UI_LANGUAGE  >  英文
+当前请求的 player profile `protocol_language`  >  PROTOCOL_LANGUAGE  >  UI_LANGUAGE  >  中文
 ```
 
-- `auto`（以及任何无法识别的值）**解析为英文**：协议响应默认保持语言中立，只有显式要求才出中文。
-  此前 `auto` 强制中文，与本节原结论「协议响应体里不会混入中文」矛盾，现已修正。
-- 想要中文：`UI_LANGUAGE = zh`（实例级），或给某个客户端单独设 `[player.<name>] protocol_language = zh`（按客户端）。
-- 新增 `[player.*] protocol_language`（`zh` / `en` / 留空=继承实例设置），其余键非法值一律回落到「继承」，
-  不会因为写错而把某个客户端钉死在错误语言上。
+| 层 | 配置位置 | 说明 |
+|---|---|---|
+| 按客户端 | `[player.<name>] protocol_language = zh\|en`，或 Web 界面「播放器 → 某个 profile → Client Text Language」 | 只影响该客户端 |
+| 实例开关 | `PROTOCOL_LANGUAGE = auto\|zh\|en`（conf / env / Web 界面「系统 → Media Client Text Language」） | `auto` = 继续往下看 |
+| 界面默认 | `UI_LANGUAGE` | 配置界面语言，同时是协议文案的兜底 |
+| 兜底 | 中文 | 本分支的历史默认，未改动配置时行为与旧版一致 |
+
+- `auto`、空值与任何无法识别的值**一律落到下一层**，写错不会把某个客户端钉死在错误语言上。
+- 想让客户端文案与配置界面语言**彻底解耦**：把 `PROTOCOL_LANGUAGE` 固定为 `zh` 或 `en`。
+- 三层都在运行时读取：Web 界面保存即生效（live），不需要重启。
 
 > 结论修正：本节原写作「代理协议层一行没动……协议响应体里不会混入中文」。准确的说法是
 > **协议层不引用 Web UI 的 i18n 引擎**，但它自己生成的两类字符串（演员 Overview、媒体库名）
-> 需要单独的语言决策，现由 `mapping/language.py` 承担。
+> 需要单独的语言决策，现由 `mapping/language.py` 承担，并提供上面三层开关。
 
 ### 3.6 覆盖度与门禁
 

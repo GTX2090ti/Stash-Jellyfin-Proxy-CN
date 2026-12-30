@@ -74,10 +74,11 @@ python -m stash_jellyfin_proxy
 | `PLAYLIST_PARENT_TAG` | `Playlists` | 播放列表父标签 |
 | `GENRE_MODE` | `parent_tag` | 流派来源：`all_tags` / `parent_tag` / `top_n` |
 | `ENABLE_SCRAPING` | `true` | 刮削总开关 |
-| `UI_LANGUAGE` | `auto` | Web 界面默认语言 `auto` / `en` / `zh`；同时是协议层自生成文案（演员 Overview、媒体库名）的实例级默认值，`auto` = 英文 |
+| `UI_LANGUAGE` | `auto` | Web 界面默认语言 `auto` / `en` / `zh` |
+| `PROTOCOL_LANGUAGE` | `auto` | 代理自己生成、发给媒体客户端的文案语言（演员 Overview、媒体库名）：`auto` = 跟随 `UI_LANGUAGE`，可单独固定为 `zh` / `en` |
 
 按客户端行为的差异化（海报格式、条目类型等）在 `[player.<name>]` 区段或 Web 界面「播放器」标签页配置，按 User-Agent 自动匹配。
-其中 `[player.<name>] protocol_language = zh|en` 可单独指定某个客户端看到的协议层文案语言（留空则继承 `UI_LANGUAGE`）。
+其中 `[player.<name>] protocol_language = zh|en`（或「播放器 → profile → Client Text Language」）可单独指定某个客户端看到的协议层文案语言，留空则继承 `PROTOCOL_LANGUAGE`。
 
 ## 架构
 

@@ -346,6 +346,7 @@ def _profile_dict(p):
         "castStudio": bool(getattr(p, "cast_studio", False)),
         "castTags": bool(getattr(p, "cast_tags", False)),
         "episodeOwnArtwork": bool(getattr(p, "episode_own_artwork", False)),
+        "protocolLanguage": getattr(p, "protocol_language", "") or "",
         "isDefault": p.name == "default",
     }
 
@@ -433,7 +434,8 @@ def _rewrite_player_sections(updated_sections):
         body = updated_sections[section]
         for key in ("user_agent_match", "performer_type", "poster_format",
                     "playlist_native", "playlist_as_series", "folders_as_series",
-                    "cast_studio", "cast_tags", "episode_own_artwork"):
+                    "cast_studio", "cast_tags", "episode_own_artwork",
+                    "protocol_language"):
             if key in body and body[key] != "":
                 block.append(f"{key} = {body[key]}\n")
         block.append("\n")
@@ -500,6 +502,12 @@ async def ui_api_players_save_profile(request):
                             ("episodeOwnArtwork", "episode_own_artwork")):
         if ui_key in body:
             section[cfg_key] = "true" if body.get(ui_key) else "false"
+    # Per-client language for proxy-generated protocol text. "" / "auto"
+    # means "inherit", which is what players.profiles._parse_language maps
+    # anything unrecognised to.
+    if "protocolLanguage" in body:
+        raw_lang = str(body.get("protocolLanguage", "")).strip().lower()
+        section["protocol_language"] = raw_lang if raw_lang in ("zh", "en") else ""
     updated[f"player.{name}"] = section
     try:
         await asyncio.to_thread(_rewrite_player_sections, updated)
@@ -597,6 +605,11 @@ _P5B_KEYS = [
     # each browser; the per-browser switcher override lives in
     # localStorage and is not represented here.
     ("UI_LANGUAGE",           "UI_LANGUAGE",           "str",  "auto",       True),
+    # Language of the strings the proxy generates itself (performer
+    # Overview, media library names). "auto" follows UI_LANGUAGE; pin it
+    # here to decouple what media clients see from the dashboard language.
+    # Read per request, so it applies immediately. See mapping/language.py.
+    ("PROTOCOL_LANGUAGE",     "PROTOCOL_LANGUAGE",     "str",  "auto",       True),
     # --- Connection ---
     ("PUBLIC_URL",            "PUBLIC_URL",            "str",  "",           True),
     # --- Security ---
